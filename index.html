@@ -96,7 +96,7 @@
           <i class="fa-solid fa-people-roof"></i>
           <span id="collabHeaderText">多人即時協作</span>
         </button>
-        <button onclick="generateAndCopyShareUrl()" class="px-3 py-2 rounded-xl bg-wood-500 hover:bg-wood-600 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-xs" title="複製協作連結或清單快照網址傳給家人">
+        <button onclick="generateAndCopyShareUrl()" class="px-3 py-2 rounded-xl bg-wood-500 hover:bg-wood-600 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-xs" title="複製保證含最新資料的分享網址傳給家人">
           <i class="fa-solid fa-share-nodes"></i>
           <span>🔗 複製分享網址</span>
         </button>
@@ -193,21 +193,24 @@
         <div id="collabConnectedCard" class="hidden bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-2.5">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2 text-emerald-800 font-bold text-xs sm:text-sm">
-              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span>已連線房間：<span id="collabCurrentRoomLabel" class="font-mono underline"></span></span>
+              <span id="collabPeerPulseDot" class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></span>
+              <span>房間碼：<span id="collabCurrentRoomLabel" class="font-mono underline"></span></span>
             </div>
             <button type="button" onclick="disconnectCollabRoom()" class="text-xs text-rose-600 hover:underline font-medium">
               中斷連線
             </button>
           </div>
-          <div class="text-[11px] text-emerald-700" id="collabLastSyncText">目前與雲端協作空間保持即時同步中</div>
-          <div class="flex gap-2 pt-1">
-            <button type="button" onclick="copyCollabInviteUrl()" class="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5">
-              <i class="fa-solid fa-link"></i>
-              <span>複製協作邀請短網址</span>
+          <div class="text-[11px] font-medium text-emerald-800 bg-white/80 px-2.5 py-1.5 rounded-lg border border-emerald-200/70" id="collabPeerConnStatus">
+            正在測試雲端同步節點連線狀態...
+          </div>
+          <div class="text-[11px] text-emerald-700" id="collabLastSyncText">等待同步事件...</div>
+          <div class="flex flex-col sm:flex-row gap-2 pt-1">
+            <button type="button" onclick="generateAndCopyShareUrl()" class="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-2xs">
+              <i class="fa-solid fa-share-nodes"></i>
+              <span>複製保證同步網址（推薦）</span>
             </button>
             <button type="button" onclick="forcePushLocalToCollab()" class="py-2 px-3 rounded-lg bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-medium transition" title="將我目前畫面的資料強制覆蓋同步給所有人">
-              強制推送本機資料
+              重新推送同步
             </button>
           </div>
         </div>
@@ -698,7 +701,7 @@
       <div class="flex items-center justify-between mb-3">
         <h3 class="text-lg font-bold text-stone-800 flex items-center gap-2">
           <i class="fa-solid fa-share-nodes text-wood-500"></i>
-          <span>已產生最新清單分享網址</span>
+          <span>分享最新採購清單給家人</span>
         </h3>
         <button onclick="closeModal('shareUrlModal')" class="text-stone-400 hover:text-stone-600 p-1 rounded-lg">
           <i class="fa-solid fa-xmark text-lg"></i>
@@ -706,7 +709,7 @@
       </div>
       <div class="space-y-3 text-sm text-stone-600">
         <p class="text-xs leading-relaxed">
-          這串網址已包含您目前所有的房間分類、自訂比較欄位、候選品牌與備註。只要把這串連結傳給家人，對方點開就能直接看到您最新的修改！
+          此連結已<strong>直接把您目前所有的房間、品項、價格與比較筆記打包進去</strong>（若已開啟協作房間，也會自動帶入房間碼）。家人一點開就能 100% 看到您最新的修改畫面！
         </p>
         <div id="shareUrlWarningBox" class="hidden bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-xs leading-relaxed">
           <i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i>
@@ -743,14 +746,17 @@
     // Gun.js Public Relay Peers for Zero-Signup Real-Time Sync
     const GUN_RELAYS = [
       'https://gun-manhattan.herokuapp.com/gun',
-      'https://relay.peer.ooo/gun',
-      'https://peer.wallie.io/gun'
+      'https://gun-us.herokuapp.com/gun',
+      'https://gun-eu.herokuapp.com/gun',
+      'https://peer.wallie.io/gun',
+      'https://relay.peer.ooo/gun'
     ];
     let gunInstance = null;
     let gunRoomNode = null;
     let activeCollabRoomCode = '';
     let lastSyncedPayloadHash = '';
     let isApplyingRemoteUpdate = false;
+    let activeConnectedPeersCount = 0;
 
     // Available Room Icons
     const ROOM_ICONS = [
@@ -1325,13 +1331,28 @@
       const connectedCard = document.getElementById('collabConnectedCard');
       const roomLabel = document.getElementById('collabCurrentRoomLabel');
       const codeInput = document.getElementById('collabRoomCodeInput');
+      const peerStatusEl = document.getElementById('collabPeerConnStatus');
+      const pulseDot = document.getElementById('collabPeerPulseDot');
 
       if (activeCollabRoomCode) {
-        if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-300 animate-pulse';
-        if (text) text.textContent = `協作中：${activeCollabRoomCode}`;
+        if (dot) {
+          dot.className = activeConnectedPeersCount > 0
+            ? 'w-2 h-2 rounded-full bg-emerald-300 animate-pulse'
+            : 'w-2 h-2 rounded-full bg-amber-300 animate-pulse';
+        }
+        if (text) text.textContent = `協作：${activeCollabRoomCode}`;
         if (connectedCard) connectedCard.classList.remove('hidden');
         if (roomLabel) roomLabel.textContent = activeCollabRoomCode;
         if (codeInput && !codeInput.value) codeInput.value = activeCollabRoomCode;
+        if (peerStatusEl) {
+          if (activeConnectedPeersCount > 0) {
+            peerStatusEl.innerHTML = `<i class="fa-solid fa-wifi text-emerald-600 mr-1"></i>雲端節點已連線（${activeConnectedPeersCount} 個節點在線，支援即時雙向同步）`;
+            if (pulseDot) pulseDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse';
+          } else {
+            peerStatusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i>免費公共節點目前無回應，請使用下方「複製保證同步網址」傳送最新修改`;
+            if (pulseDot) pulseDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500';
+          }
+        }
       } else {
         if (dot) dot.className = 'w-2 h-2 rounded-full bg-amber-300';
         if (text) text.textContent = '多人即時協作';
@@ -1380,6 +1401,14 @@
 
       if (!gunInstance) {
         gunInstance = Gun({ peers: GUN_RELAYS });
+        gunInstance.on('hi', () => {
+          activeConnectedPeersCount++;
+          updateCollabHeaderUI();
+        });
+        gunInstance.on('bye', () => {
+          activeConnectedPeersCount = Math.max(0, activeConnectedPeersCount - 1);
+          updateCollabHeaderUI();
+        });
       }
 
       // Detach previous listener if switching rooms
@@ -1441,7 +1470,7 @@
       }, 1500);
 
       if (notifyUser) {
-        showToast(`已連線至家庭協作房間「${sanitizedCode}」`);
+        showToast(`已設定家庭協作房間「${sanitizedCode}」`);
       }
     }
 
@@ -1535,12 +1564,8 @@
       return false;
     }
 
-    // Compress current appState into shareable URL (or short ?room= invite link if collaborating)
+    // Compress current appState into shareable URL (always embeds latest data + ?room= if active)
     function generateAndCopyShareUrl() {
-      if (activeCollabRoomCode) {
-        copyCollabInviteUrl();
-        return;
-      }
       if (typeof LZString === 'undefined') {
         showToast('壓縮元件尚未載入完成，請稍後再試', 'error');
         return;
@@ -1560,8 +1585,9 @@
       });
 
       let compressed = LZString.compressToEncodedURIComponent(JSON.stringify(clonedState));
-      const baseUrl = window.location.href.split('#')[0];
-      let shareUrl = `${baseUrl}#data=${compressed}`;
+      const baseUrl = window.location.href.split('?')[0].split('#')[0];
+      const roomQuery = activeCollabRoomCode ? `?room=${encodeURIComponent(activeCollabRoomCode)}` : '';
+      let shareUrl = `${baseUrl}${roomQuery}#data=${compressed}`;
       let strippedImagesForLength = false;
 
       // If URL exceeds safe browser/LINE sharing limit (~12,000 chars) due to local base64 photos, strip base64 data
@@ -1576,7 +1602,7 @@
           });
         });
         compressed = LZString.compressToEncodedURIComponent(JSON.stringify(clonedState));
-        shareUrl = `${baseUrl}#data=${compressed}`;
+        shareUrl = `${baseUrl}${roomQuery}#data=${compressed}`;
         strippedImagesForLength = true;
       }
 
