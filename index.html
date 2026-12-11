@@ -87,6 +87,11 @@
 
       <!-- Data Management Actions -->
       <div class="flex items-center gap-2 flex-wrap">
+        <button onclick="openAiSettingsModal()" id="aiKeyHeaderBtn" class="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 border border-amber-200/80" title="設定 Gemini AI 智慧解析金鑰">
+          <i class="fa-solid fa-wand-magic-sparkles text-amber-600"></i>
+          <span>AI 解析設定</span>
+          <span id="aiKeyStatusDot" class="w-2 h-2 rounded-full bg-stone-300"></span>
+        </button>
         <button onclick="openBudgetBreakdownModal()" class="px-3 py-2 rounded-xl bg-sage-50 hover:bg-sage-100 text-sage-700 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 border border-sage-200/70">
           <i class="fa-solid fa-chart-pie"></i>
           <span>預算總覽明細</span>
@@ -100,9 +105,9 @@
           <span class="hidden md:inline">匯入還原</span>
           <input type="file" id="importJsonInput" accept=".json" class="hidden" onchange="importJSON(event)" />
         </label>
-        <button onclick="confirmResetSample()" class="px-3 py-2 rounded-xl bg-wood-50 hover:bg-wood-100 text-wood-700 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 border border-wood-200/60" title="重新載入預設範例資料">
-          <i class="fa-solid fa-rotate-left"></i>
-          <span class="hidden lg:inline">載入範例</span>
+        <button onclick="confirmResetSample()" class="px-3 py-2 rounded-xl bg-wood-50 hover:bg-wood-100 text-wood-700 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 border border-wood-200/60" title="載入 Google 試算表「待買物品」預設清單">
+          <i class="fa-solid fa-table-list"></i>
+          <span>載入試算表清單</span>
         </button>
       </div>
     </div>
@@ -338,8 +343,29 @@
               </select>
             </div>
             <div>
-              <label class="block text-sm font-medium text-stone-700 mb-1">商品網頁連結 (URL)</label>
-              <input type="url" id="itemUrlInput" placeholder="https://..." class="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:border-wood-500" />
+              <label class="block text-sm font-medium text-stone-700 mb-1 flex items-center justify-between">
+                <span>商品網頁連結 (貼上網址自動抓取)</span>
+                <button type="button" onclick="triggerInlineUrlExtract()" class="text-[11px] font-semibold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded-md border border-amber-200 transition flex items-center gap-1">
+                  <i class="fa-solid fa-wand-magic-sparkles"></i> 立即抓取
+                </button>
+              </label>
+              <input type="url" id="itemUrlInput" onpaste="handleItemUrlPaste(event)" placeholder="貼上 https://... 自動抓取標題、價格與圖片" class="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:border-wood-500" />
+            </div>
+          </div>
+
+          <!-- Inline Auto-Extract Live Diagnostic Banner -->
+          <div id="inlineExtractBanner" class="hidden rounded-xl p-3 border text-xs transition-all">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-start gap-2">
+                <i id="inlineExtractIcon" class="fa-solid fa-spinner fa-spin mt-0.5 text-amber-600"></i>
+                <div>
+                  <div id="inlineExtractTitle" class="font-semibold text-stone-800">正在連線讀取商品網頁...</div>
+                  <div id="inlineExtractDetail" class="text-stone-600 mt-0.5 leading-relaxed"></div>
+                </div>
+              </div>
+              <button type="button" onclick="openExtractModalWithCurrentUrl()" class="shrink-0 px-2.5 py-1 rounded-lg bg-white hover:bg-stone-100 border border-stone-300 text-[11px] font-medium text-stone-700">
+                改貼整頁文字
+              </button>
             </div>
           </div>
 
@@ -414,6 +440,135 @@
     </div>
   </div>
 
+  <!-- 4.5 Auto-Extract Product Info Modal & AI Settings Modal -->
+  <div id="extractModal" class="fixed inset-0 bg-stone-900/40 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-stone-100 max-h-[90vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-stone-100">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
+          </div>
+          <div>
+            <h3 class="text-lg font-bold text-stone-800">自動擷取商品比較資訊</h3>
+            <p id="extractModalSubtitle" class="text-xs text-stone-500 mt-0.5">自動抓取品牌、價格、圖片並對應您的自訂規格欄位</p>
+          </div>
+        </div>
+        <button onclick="closeModal('extractModal')" class="text-stone-400 hover:text-stone-600 p-1 rounded-lg">
+          <i class="fa-solid fa-xmark text-lg"></i>
+        </button>
+      </div>
+
+      <div class="py-4 space-y-4 overflow-y-auto custom-scrollbar flex-1">
+        <!-- Mode Switcher Tabs -->
+        <div class="grid grid-cols-2 gap-1.5 p-1 bg-stone-100 rounded-xl text-xs sm:text-sm font-medium">
+          <button type="button" id="extractTabUrl" onclick="switchExtractMode('url')" class="py-2 px-3 rounded-lg bg-white text-stone-800 shadow-2xs transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-link text-wood-500"></i>
+            <span>模式 A：貼上商品網址</span>
+          </button>
+          <button type="button" id="extractTabText" onclick="switchExtractMode('text')" class="py-2 px-3 rounded-lg text-stone-500 hover:text-stone-700 transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-paste text-sage-600"></i>
+            <span>模式 B：貼上網頁文字</span>
+          </button>
+        </div>
+
+        <!-- Mode A: URL Input -->
+        <div id="extractModeUrlBox" class="space-y-3">
+          <div>
+            <label class="block text-sm font-medium text-stone-700 mb-1">商品網頁網址 (URL) <span class="text-red-500">*</span></label>
+            <input type="url" id="extractUrlInput" placeholder="https://www.ikea.com.tw/... 或任何購物網站商品連結" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-wood-500/30 focus:border-wood-500" />
+          </div>
+          <div class="bg-wood-50/80 border border-wood-200/70 rounded-xl p-3 text-xs text-wood-800 space-y-1">
+            <div class="font-semibold flex items-center gap-1.5">
+              <i class="fa-solid fa-lightbulb text-amber-500"></i> 小提示：若遇到防爬蟲嚴格的網站（如部分蝦皮/momo頁面）
+            </div>
+            <p class="text-stone-600 leading-relaxed">如果網址讀取被購物網站阻擋，系統會自動提示您切換至「模式 B」，只要在商品頁面按 <kbd class="px-1.5 py-0.5 bg-white border border-stone-300 rounded text-[11px]">Ctrl+A</kbd> 全選複製貼上，一樣能精準抓出所有規格！</p>
+          </div>
+        </div>
+
+        <!-- Mode B: Raw Page Text Input -->
+        <div id="extractModeTextBox" class="space-y-3 hidden">
+          <div>
+            <label class="block text-sm font-medium text-stone-700 mb-1">商品網址（選填，方便之後點擊連結回看）</label>
+            <input type="url" id="extractFallbackUrlInput" placeholder="https://..." class="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:border-wood-500" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-stone-700 mb-1">貼上商品網頁內文 <span class="text-red-500">*</span></label>
+            <textarea id="extractRawTextInput" rows="6" placeholder="請在購物網站商品頁面按下 Ctrl+A 全選、Ctrl+C 複製，然後在此按 Ctrl+V 貼上整頁文字..." class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sage-500/30 focus:border-sage-500"></textarea>
+          </div>
+        </div>
+
+        <!-- Extraction Engine Status Badge -->
+        <div class="flex items-center justify-between bg-stone-50 px-3.5 py-2.5 rounded-xl border border-stone-200/80 text-xs">
+          <div class="flex items-center gap-2 text-stone-600">
+            <i class="fa-solid fa-microchip text-sage-600"></i>
+            <span id="extractEngineStatusText">目前解析引擎：內建智慧規則引擎</span>
+          </div>
+          <button type="button" onclick="openAiSettingsModal()" class="text-wood-600 hover:text-wood-700 font-semibold underline">
+            設定 AI 金鑰
+          </button>
+        </div>
+
+        <!-- Progress / Feedback Box -->
+        <div id="extractProgressBox" class="hidden rounded-xl p-3.5 bg-amber-50 border border-amber-200 text-amber-800 text-xs sm:text-sm flex items-center gap-3">
+          <i class="fa-solid fa-spinner fa-spin text-base text-amber-600"></i>
+          <span id="extractProgressText">正在讀取商品網頁並解析規格中，請稍候...</span>
+        </div>
+        <div id="extractErrorBox" class="hidden rounded-xl p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm space-y-2">
+          <div class="font-semibold flex items-center gap-1.5">
+            <i class="fa-solid fa-circle-exclamation text-rose-600"></i>
+            <span id="extractErrorTitle">無法直接讀取該網址</span>
+          </div>
+          <p id="extractErrorDetail" class="text-xs leading-relaxed"></p>
+          <button type="button" onclick="switchExtractMode('text')" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition">
+            立即改用「模式 B：貼上網頁文字」解析
+          </button>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-3 border-t border-stone-100">
+        <button type="button" onclick="closeModal('extractModal')" class="px-4 py-2 rounded-xl text-sm font-medium text-stone-600 hover:bg-stone-100">取消</button>
+        <button type="button" id="runExtractBtn" onclick="executeProductExtraction()" class="px-5 py-2 rounded-xl text-sm font-medium bg-wood-500 hover:bg-wood-600 text-white shadow-sm flex items-center gap-1.5">
+          <i class="fa-solid fa-wand-magic-sparkles"></i>
+          <span>開始擷取並帶入表單</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI API Key Settings Modal -->
+  <div id="aiSettingsModal" class="fixed inset-0 bg-stone-900/40 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-stone-100">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-lg font-bold text-stone-800 flex items-center gap-2">
+          <i class="fa-solid fa-wand-magic-sparkles text-amber-500"></i>
+          <span>AI 智慧規格解析設定</span>
+        </h3>
+        <button onclick="closeModal('aiSettingsModal')" class="text-stone-400 hover:text-stone-600 p-1 rounded-lg">
+          <i class="fa-solid fa-xmark text-lg"></i>
+        </button>
+      </div>
+      <div class="space-y-3 text-sm text-stone-600">
+        <p class="text-xs leading-relaxed">
+          即使不設定金鑰，本網頁也內建「智慧規則解析引擎」可自動抓取標題、主圖、價格與常見規格。若您填入免費的 <strong>Google Gemini API Key</strong>，AI 將能更精準地閱讀長篇商品文案，自動歸納優缺點並換算您的自訂欄位！
+        </p>
+        <div>
+          <label class="block text-xs font-semibold text-stone-700 mb-1">Gemini API Key（僅儲存於您的瀏覽器本機）</label>
+          <input type="password" id="geminiApiKeyInput" placeholder="AIzaSy..." class="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:border-wood-500" />
+        </div>
+        <div class="text-[11px] text-stone-400">
+          可至 <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer" class="text-wood-600 underline">Google AI Studio</a> 免費申請一組 API Key。
+        </div>
+      </div>
+      <div class="flex justify-between items-center pt-4 mt-4 border-t border-stone-100">
+        <button type="button" onclick="clearGeminiApiKey()" class="text-xs text-rose-600 hover:underline">清除已存金鑰</button>
+        <div class="flex gap-2">
+          <button type="button" onclick="closeModal('aiSettingsModal')" class="px-4 py-2 rounded-xl text-sm font-medium text-stone-600 hover:bg-stone-100">取消</button>
+          <button type="button" onclick="saveGeminiApiKey()" class="px-5 py-2 rounded-xl text-sm font-medium bg-wood-500 hover:bg-wood-600 text-white">儲存設定</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 5. Budget Breakdown Modal -->
   <div id="budgetModal" class="fixed inset-0 bg-stone-900/40 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl border border-stone-100 max-h-[88vh] flex flex-col">
@@ -464,7 +619,8 @@
 
   <!-- ==================== JAVASCRIPT LOGIC ==================== -->
   <script>
-    const STORAGE_KEY = 'newhome_furniture_planner_v1';
+    const STORAGE_KEY = 'newhome_furniture_planner_v2';
+    const GEMINI_KEY_STORAGE = 'newhome_gemini_api_key_v1';
 
     // Available Room Icons
     const ROOM_ICONS = [
@@ -473,158 +629,229 @@
       'fa-tv', 'fa-baby', 'fa-box-open', 'fa-house-chimney'
     ];
 
-    // Category Field Templates
+    // Preset Field Templates for New Categories
     const FIELD_TEMPLATES = {
       blank: [],
       bedframe: [
-        { id: 'f_bed_height', label: '床底高度', type: 'number', unit: 'cm' },
-        { id: 'f_bed_drawer', label: '是否附床底抽屜', type: 'boolean' },
-        { id: 'f_bed_slat', label: '排骨架／床板材質', type: 'text' },
-        { id: 'f_bed_size', label: '適用床墊尺寸', type: 'text' }
+        { label: '尺寸規格', type: 'text' },
+        { label: '床底高度', type: 'number', unit: 'cm' },
+        { label: '是否附床底抽屜', type: 'boolean' },
+        { label: '排骨架材質', type: 'text' }
       ],
       mattress: [
-        { id: 'f_mat_size', label: '尺寸規格', type: 'text' },
-        { id: 'f_mat_firmness', label: '軟硬度', type: 'select', options: ['偏軟', '適中偏軟', '適中', '適中偏硬', '偏硬'] },
-        { id: 'f_mat_spring', label: '彈簧／材質結構', type: 'text' },
-        { id: 'f_mat_trial', label: '試睡服務天數', type: 'number', unit: '天' }
+        { label: '尺寸規格', type: 'text' },
+        { label: '軟硬度', type: 'select', options: ['偏軟', '適中偏軟', '適中', '適中偏硬', '偏硬'] },
+        { label: '彈簧／材質結構', type: 'text' },
+        { label: '試睡天數', type: 'number', unit: '天' }
       ],
       sofa: [
-        { id: 'f_sofa_width', label: '總寬度', type: 'number', unit: 'cm' },
-        { id: 'f_sofa_depth', label: '座深', type: 'number', unit: 'cm' },
-        { id: 'f_sofa_fabric', label: '表布材質', type: 'text' },
-        { id: 'f_sofa_washable', label: '布套是否可拆洗', type: 'boolean' },
-        { id: 'f_sofa_robot', label: '掃地機器人可進入', type: 'boolean' }
+        { label: '總寬度尺寸', type: 'number', unit: 'cm' },
+        { label: '座深', type: 'number', unit: 'cm' },
+        { label: '表布材質', type: 'text' },
+        { label: '是否可拆洗', type: 'boolean' },
+        { label: '高腳可進掃地機', type: 'boolean' }
       ],
       appliance: [
-        { id: 'f_app_cap', label: '容量／公升數', type: 'text' },
-        { id: 'f_app_dim', label: '機身尺寸 (寬x深x高)', type: 'text' },
-        { id: 'f_app_energy', label: '能源效率等級', type: 'select', options: ['1級能效', '2級能效', '3級能效', '其他'] },
-        { id: 'f_app_warranty', label: '全機／壓縮機保固', type: 'text' }
+        { label: '容量規格', type: 'text' },
+        { label: '機身寬深高', type: 'text' },
+        { label: '能源效率等級', type: 'select', options: ['1級', '2級', '3級', '4級', '5級'] },
+        { label: '保固年限', type: 'number', unit: '年' }
       ],
       wardrobe: [
-        { id: 'f_war_dim', label: '寬x深x高尺寸', type: 'text' },
-        { id: 'f_war_door', label: '開門方式', type: 'select', options: ['推拉門(滑門)', '對開門', '開放式無門', '抽屜式'] },
-        { id: 'f_war_mat', label: '板材等級', type: 'text' }
+        { label: '寬深高尺寸', type: 'text' },
+        { label: '開門方式', type: 'select', options: ['滑門/拉門', '對開門', '開放式'] },
+        { label: '板材等級', type: 'text' },
+        { label: '內部掛衣配置', type: 'text' }
       ]
     };
 
-    // Rich Realistic Starter Data (Traditional Chinese)
+    // Pre-populated Sample Data from User's Google Sheet ("待買物品")
     function getDefaultSampleData() {
       return {
         activeRoomId: 'room_master',
         activeCategoryIdByRoom: {
-          'room_master': 'cat_bedframe',
-          'room_living': 'cat_sofa',
-          'room_kitchen': 'cat_fridge'
+          'room_master': 'cat_mattress',
+          'room_closet': 'cat_washer',
+          'room_living': 'cat_tv',
+          'room_kitchen': 'cat_fridge',
+          'room_dining': 'cat_dining_table',
+          'room_bath': 'cat_shower_curtain'
         },
         rooms: [
           {
             id: 'room_master',
-            name: '主臥室',
+            name: '主臥',
             icon: 'fa-bed',
             categories: [
               {
-                id: 'cat_bedframe',
-                name: '雙人床架',
-                note: '預留總寬度上限 195cm，希望床底可讓掃地機器人進入或有大容量收納',
+                id: 'cat_mattress',
+                name: '床墊',
+                note: 'IKEA 雙人加大對應尺寸為 180×200cm，台灣一般雙人加大為 182×188cm，購買床架與床墊時需確認尺寸相容性',
                 fields: [
-                  { id: 'cf_1', label: '床底高度', type: 'number', unit: 'cm' },
-                  { id: 'cf_2', label: '是否附床底抽屜', type: 'boolean' },
-                  { id: 'cf_3', label: '床頭設計與功能', type: 'text' },
-                  { id: 'cf_4', label: '尺寸規格', type: 'text' }
+                  { id: 'cf_mat_size', label: '尺寸規格', type: 'text' },
+                  { id: 'cf_mat_store', label: '試躺地點', type: 'text' },
+                  { id: 'cf_mat_delivery', label: '交期與舊床處理', type: 'text' }
                 ],
                 items: [
                   {
-                    id: 'item_bf_1',
-                    name: 'MUJI 無印良品 橡木床架 (雙人)',
-                    price: 16800,
+                    id: 'item_mat_sleepytofu',
+                    name: '眠豆腐 芝麻豆腐雙人加大',
+                    price: 35990,
                     status: 'shortlisted',
-                    url: 'https://www.muji.com/tw/',
-                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=MUJI+%E6%A9%A1%E6%9C%A8%E5%BA%8A%E6%9E%B6',
-                    pros: '白橡木實木質感溫潤百搭、結構穩固無異音、床底空間通風良好',
-                    cons: '床腳需另外加購、無床頭板設計靠牆需加抱枕、無內建插座',
+                    url: 'https://www.sleepytofu.com/product/127?item_id=9085',
+                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=%E7%9C%A0%E8%B1%86%E8%85%90+%E8%8A%9D%E9%BA%BB%E8%B1%86%E8%85%90',
+                    pros: '台灣設計護脊支撐度佳、交期約兩週且可協助處理舊床墊、大安站旗艦店試躺方便',
+                    cons: '需確認與 IKEA 180×200cm 床架的邊緣縫隙',
                     customValues: {
-                      'cf_1': '20',
-                      'cf_2': '否',
-                      'cf_3': '無床頭板（極簡平臺式）',
-                      'cf_4': '152 x 195 cm (標準雙人)'
+                      'cf_mat_size': '182 × 188cm (IKEA對應尺寸 180*200)',
+                      'cf_mat_store': '眠豆腐台北市旗艦店（捷運大安站）',
+                      'cf_mat_delivery': '約兩週，可處理舊床墊'
                     }
                   },
                   {
-                    id: 'item_bf_2',
-                    name: 'IKEA MALM 附4抽屜雙人床框',
-                    price: 11900,
+                    id: 'item_mat_simmons',
+                    name: '席夢思 Simmons Bliss',
+                    price: 47999,
                     status: 'considering',
-                    url: 'https://www.ikea.com.tw/',
-                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=IKEA+MALM+%E6%8A%BD%E5%B1%9C%E5%BA%8A',
-                    pros: '自帶四個超大滾輪床底抽屜、換季棉被收納力極強、價格親民',
-                    cons: '落地設計掃地機器人無法進入床底、需預留兩側抽屜拉出空間',
+                    url: 'https://www.simmonstaiwan.com.tw/mattress/beautyrest/beautyrest-bliss',
+                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=%E5%B8%AD%E5%A4%A2%E6%80%9D+Bliss',
+                    pros: '百年品牌獨立筒工藝、信義新光 A8 六樓 / A9 B1 皆可試躺比較',
+                    cons: '交期較長（可能需等到一月才能出貨）、單價較高',
                     customValues: {
-                      'cf_1': '0',
-                      'cf_2': '是',
-                      'cf_3': '簡約平板高床頭，可舒適倚靠看書',
-                      'cf_4': '166 x 209 cm (含外框)'
+                      'cf_mat_size': '182 × 190cm',
+                      'cf_mat_store': '新光A8六樓、A9 B1',
+                      'cf_mat_delivery': '有可能一月才能出貨'
                     }
                   },
                   {
-                    id: 'item_bf_3',
-                    name: '有情門 羅德列克實木收納床架',
-                    price: 28500,
+                    id: 'item_mat_ikea',
+                    name: 'IKEA VALEVÅG 獨立筒彈簧床墊',
+                    price: 11990,
                     status: 'considering',
-                    url: 'https://www.macromil.com.tw/',
-                    image: 'https://placehold.co/400x300/F2EFE9/755942?text=%E6%9C%89%E6%83%85%E9%96%80+%E5%AF%A6%E6%9C%A8%E5%BA%8A%E6%9E%B6',
-                    pros: '台灣製造梣木實木、圓角打磨不撞腳、床頭附小平台與插座',
-                    cons: '單價較高、交期約需 3-4 週',
+                    url: 'https://www.ikea.com.tw/zh/products/mattresses-and-accessories/mattresses/valevag-art-00470010',
+                    image: 'https://placehold.co/400x300/F2EFE9/755942?text=IKEA+VALEV%C3%85G',
+                    pros: '價格非常實惠、尺寸 180×200cm 與 IKEA 床架完全密合、現貨供應免久等',
+                    cons: '舒適層厚度與包覆感較基本款',
                     customValues: {
-                      'cf_1': '15',
-                      'cf_2': '否',
-                      'cf_3': '實木置物平台 + 雙插座孔',
-                      'cf_4': '158 x 206 cm'
+                      'cf_mat_size': '180 × 200cm',
+                      'cf_mat_store': 'IKEA 各大門市',
+                      'cf_mat_delivery': '現貨供應，可與床架同批配送'
+                    }
+                  },
+                  {
+                    id: 'item_mat_emma',
+                    name: '德國 Emma 石墨烯黑尊爵床墊',
+                    price: 62000,
+                    status: 'considering',
+                    url: 'https://www.emma-sleep.com.tw/diamond-mattress/sku-EMAHC091188AAB/',
+                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=%E5%BE%B7%E5%9C%8B+Emma+%E9%BB%91%E5%B0%8A%E7%88%B5',
+                    pros: '石墨烯恆溫散熱技術、大安站台北旗艦店可實際試躺',
+                    cons: '四款中價格最高',
+                    customValues: {
+                      'cf_mat_size': '182 × 188cm',
+                      'cf_mat_store': '德國Emma台北旗艦店（捷運大安站）',
+                      'cf_mat_delivery': '宅配到府'
                     }
                   }
                 ]
               },
               {
-                id: 'cat_mattress',
-                name: '雙人床墊',
-                note: '偏好支撐性佳、翻身不干擾伴侶的獨立筒床墊',
+                id: 'cat_bedframe',
+                name: '床架',
+                note: '尺寸需配合床墊選擇 180×200cm 雙人加大規格',
                 fields: [
-                  { id: 'cf_m1', label: '尺寸規格', type: 'text' },
-                  { id: 'cf_m2', label: '軟硬度', type: 'select', options: ['偏軟', '適中偏軟', '適中', '適中偏硬', '偏硬'] },
-                  { id: 'cf_m3', label: '試睡服務天數', type: 'number', unit: '天' },
-                  { id: 'cf_m4', label: '表布涼感／透氣層', type: 'boolean' }
+                  { id: 'cf_bf_size', label: '尺寸規格', type: 'text' },
+                  { id: 'cf_bf_height', label: '床底高度', type: 'number', unit: 'cm' },
+                  { id: 'cf_bf_drawer', label: '是否附床底抽屜', type: 'boolean' }
                 ],
                 items: [
                   {
-                    id: 'item_mat_1',
-                    name: '眠豆腐 芝麻豆腐雙人床墊',
-                    price: 23990,
-                    status: 'selected',
-                    url: 'https://sleepytofu.com/',
-                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=%E7%9C%A0%E8%B1%86%E8%85%90+%E8%8A%9D%E9%BA%BB%E8%B1%86%E8%85%90',
-                    pros: '台灣設計護脊支撐度好、100晚安心試睡、外觀簡約好看',
-                    cons: '床墊較厚重達35kg，換床單需費力',
+                    id: 'item_bf_ikea',
+                    name: 'IKEA 雙人加大床架 (180*200)',
+                    price: 0,
+                    status: 'considering',
+                    url: 'https://www.ikea.com.tw/zh/products/beds/double-beds',
+                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=IKEA+%E5%BA%8A%E6%9E%B6+180*200',
+                    pros: '款式多樣、與 IKEA 180×200 床墊規格完美相符',
+                    cons: '待現場挑選具體款式與確認價格',
                     customValues: {
-                      'cf_m1': '152 x 188 x 26 cm',
-                      'cf_m2': '適中偏硬',
-                      'cf_m3': '100',
-                      'cf_m4': '是'
+                      'cf_bf_size': '180 * 200 cm',
+                      'cf_bf_height': '',
+                      'cf_bf_drawer': ''
+                    }
+                  }
+                ]
+              },
+              {
+                id: 'cat_ac',
+                name: '冷氣',
+                note: '包含室外機＋室內機整體規劃與安裝費用',
+                fields: [
+                  { id: 'cf_ac_config', label: '機型配置', type: 'text' },
+                  { id: 'cf_ac_efficiency', label: '能效與特色', type: 'text' }
+                ],
+                items: [
+                  {
+                    id: 'item_ac_1',
+                    name: '全室冷氣（室外機＋室內機）',
+                    price: 140000,
+                    status: 'shortlisted',
+                    url: '',
+                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=%E5%86%B7%E6%B0%A3%E7%B5%84+(%E5%AE%A4%E5%85%A7%E5%A4%96%E6%A9%9F)',
+                    pros: '一級變頻冷暖空調、可申請政府節能補助與貨物稅減免',
+                    cons: '需確認室外機安裝位置與銅管拉線路徑',
+                    customValues: {
+                      'cf_ac_config': '室外機＋室內機',
+                      'cf_ac_efficiency': '一級能效變頻冷暖'
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'room_closet',
+            name: '更衣室',
+            icon: 'fa-shirt',
+            categories: [
+              {
+                id: 'cat_washer',
+                name: '洗衣機',
+                note: '重要提醒：需確認廚房／更衣室門寬度是否過得去，且機身周圍要預留 8-10 公分散熱與防震空間',
+                fields: [
+                  { id: 'cf_w_dim', label: '機身尺寸 (高×寬×深)', type: 'text' },
+                  { id: 'cf_w_space', label: '搬運與散熱空間提醒', type: 'text' },
+                  { id: 'cf_w_price_comp', label: '各通路比價紀錄', type: 'text' }
+                ],
+                items: [
+                  {
+                    id: 'item_w_panasonic',
+                    name: 'Panasonic NA-V170RPH 滾筒洗衣機',
+                    price: 57100,
+                    status: 'shortlisted',
+                    url: 'https://www.panasonic.com/tw/consumer/washing-machine/roller/na-v170rph.html',
+                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=Panasonic+NA-V170RPH',
+                    pros: '誠品線上優惠價 $57,100 最划算、大容量洗脫烘、台灣品牌維修保固方便',
+                    cons: '機身寬度 64cm，務必先量測廚房門框是否能順利搬入',
+                    customValues: {
+                      'cf_w_dim': '1035 × 640(寬) × 773 mm',
+                      'cf_w_space': '注意廚房門寬度是否通過，周圍要留 8-10 公分',
+                      'cf_w_price_comp': 'momo/燦坤: $59,760｜PChome: $58,432｜誠品線上: $57,100'
                     }
                   },
                   {
-                    id: 'item_mat_2',
-                    name: '晚安奈特 柔彈護脊獨立筒床墊',
-                    price: 19800,
+                    id: 'item_w_hitachi',
+                    name: 'Hitachi 日立滾筒洗衣機',
+                    price: 0,
                     status: 'considering',
-                    url: 'https://isnight.tw/',
-                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=%E6%99%9A%E5%AE%89%E5%A5%88%E7%89%B9+%E5%BA%8A%E5%A2%8A',
-                    pros: '邊框加固坐在床沿不塌陷、價位實惠、試睡期長',
-                    cons: '門市試躺點較少需預約',
+                    url: 'https://www.hitachi-homeappliances.com.tw/',
+                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=Hitachi+%E6%97%A5%E7%AB%8B%E6%B4%97%E8%A1%A3%E6%A9%9F',
+                    pros: '全系列寬度皆為 60cm 窄身設計，較容易通過狹窄門框',
+                    cons: '待選定具體型號與查詢售價',
                     customValues: {
-                      'cf_m1': '152 x 188 x 25 cm',
-                      'cf_m2': '適中',
-                      'cf_m3': '120',
-                      'cf_m4': '是'
+                      'cf_w_dim': '寬度 60cm',
+                      'cf_w_space': '寬度都是 60cm，注意廚房門過不過得去，周圍留 8-10 公分',
+                      'cf_w_price_comp': '待查詢型號與各通路報價'
                     }
                   }
                 ]
@@ -637,46 +864,151 @@
             icon: 'fa-couch',
             categories: [
               {
-                id: 'cat_sofa',
-                name: '三人座／L型沙發',
-                note: '家中有養貓，需耐抓防潑水布料，且希望掃地機器人可進入底部清潔',
+                id: 'cat_tv',
+                name: '電視',
+                note: '目標 65 吋智慧聯網 miniLED 機種',
                 fields: [
-                  { id: 'cf_s1', label: '總寬度', type: 'number', unit: 'cm' },
-                  { id: 'cf_s2', label: '表布材質', type: 'text' },
-                  { id: 'cf_s3', label: '布套可全拆洗', type: 'boolean' },
-                  { id: 'cf_s4', label: '掃地機器人可通過', type: 'boolean' }
+                  { id: 'cf_tv_size', label: '螢幕尺寸', type: 'number', unit: '吋' },
+                  { id: 'cf_tv_panel', label: '面板與規格特色', type: 'text' }
                 ],
                 items: [
                   {
-                    id: 'item_sofa_1',
-                    name: 'AJ2 愛家概念 馬爾默三人沙發',
-                    price: 36800,
+                    id: 'item_tv_panasonic',
+                    name: 'Panasonic TV-65W95BGT',
+                    price: 35900,
                     status: 'shortlisted',
-                    url: 'https://www.aj2.com.tw/',
-                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=AJ2+%E9%A6%AC%E7%88%BE%E9%BB%98%E6%B2%99%E7%99%BC',
-                    pros: '高密度泡棉坐感紮實、以色列貓抓布防潑水耐刮、15cm高腳設計',
-                    cons: '深色布料需注意光照色差、訂製需等 3 週',
+                    url: 'https://www.panasonic.com/tw/',
+                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=Panasonic+TV-65W95BGT',
+                    pros: '65吋 miniLED 高對比畫質、智慧聯網功能完整、性價比高',
+                    cons: '需確認壁掛或搭配電視桌之視線高度',
                     customValues: {
-                      'cf_s1': '230',
-                      'cf_s2': '以色列貓抓布',
-                      'cf_s3': '是',
-                      'cf_s4': '是'
+                      'cf_tv_size': '65',
+                      'cf_tv_panel': '65吋、聯網、miniLED'
                     }
-                  },
+                  }
+                ]
+              },
+              {
+                id: 'cat_dehumidifier',
+                name: '除濕機',
+                note: '預估預算約 NT$ 16,000，優先考慮 Panasonic 變頻除濕機',
+                fields: [
+                  { id: 'cf_deh_brand', label: '品牌與型號', type: 'text' },
+                  { id: 'cf_deh_cap', label: '日除濕力 / 坪數', type: 'text' }
+                ],
+                items: [
                   {
-                    id: 'item_sofa_2',
-                    name: 'GAGU 北歐風涼感貓抓布沙發',
-                    price: 29900,
+                    id: 'item_deh_panasonic',
+                    name: 'Panasonic 變頻除濕機 (待定型號)',
+                    price: 16000,
                     status: 'considering',
-                    url: 'https://www.gagu.life/',
-                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=GAGU+%E8%B2%93%E6%8A%93%E5%B8%83%E6%B2%99%E7%99%BC',
-                    pros: '頭枕可多段調整角度、坐深寬敞可盤腿、CP值高',
-                    cons: '扶手較寬佔用部分室內空間',
+                    url: 'https://www.panasonic.com/tw/',
+                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=Panasonic+%E9%99%A4%E6%BF%95%E6%A9%9F',
+                    pros: 'nanoeX 抑菌除臭、一級能效可申請退稅、運轉安靜',
+                    cons: '待依客廳坪數確認最終公升數型號',
                     customValues: {
-                      'cf_s1': '245',
-                      'cf_s2': '台灣涼感貓抓布',
-                      'cf_s3': '是',
-                      'cf_s4': '是'
+                      'cf_deh_brand': 'Panasonic?',
+                      'cf_deh_cap': '待依客廳坪數確認'
+                    }
+                  }
+                ]
+              },
+              {
+                id: 'cat_sofa',
+                name: '沙發',
+                note: '預計前往 IKEA 挑選合適尺寸與布料',
+                fields: [
+                  { id: 'cf_sofa_brand', label: '品牌', type: 'text' },
+                  { id: 'cf_sofa_size', label: '尺寸與座位數', type: 'text' }
+                ],
+                items: [
+                  {
+                    id: 'item_sofa_ikea',
+                    name: 'IKEA 客廳沙發 (待選款式)',
+                    price: 0,
+                    status: 'considering',
+                    url: 'https://www.ikea.com.tw/zh/products/sofas',
+                    image: 'https://placehold.co/400x300/F2EFE9/755942?text=IKEA+%E6%B2%99%E7%99%BC',
+                    pros: '布套多數可拆洗更換、模組化設計可彈性調整',
+                    cons: '待現場試坐並確認金額',
+                    customValues: {
+                      'cf_sofa_brand': 'IKEA',
+                      'cf_sofa_size': '待現場丈量確認'
+                    }
+                  }
+                ]
+              },
+              {
+                id: 'cat_tvstand',
+                name: '電視桌',
+                note: '需能穩固擺放 65 吋電視（寬度建議 160cm 以上）',
+                fields: [
+                  { id: 'cf_tvs_brand', label: '品牌', type: 'text' },
+                  { id: 'cf_tvs_width', label: '寬度與收納設計', type: 'text' }
+                ],
+                items: [
+                  {
+                    id: 'item_tvs_ikea',
+                    name: 'IKEA 電視櫃／電視桌',
+                    price: 0,
+                    status: 'considering',
+                    url: 'https://www.ikea.com.tw/zh/products/tv-and-media-furniture',
+                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=IKEA+%E9%9B%BB%E8%A6%96%E6%A1%8C',
+                    pros: 'BESTÅ 等系列可自由組合門片與抽屜、電線收納方便',
+                    cons: '待確認最終尺寸與價格',
+                    customValues: {
+                      'cf_tvs_brand': 'IKEA',
+                      'cf_tvs_width': '配合 65 吋電視寬度'
+                    }
+                  }
+                ]
+              },
+              {
+                id: 'cat_curtains',
+                name: '窗簾＋窗簾架（數量：4）',
+                note: '全室共需採購 4 組窗簾與窗簾桿／軌道',
+                fields: [
+                  { id: 'cf_cur_qty', label: '採購數量', type: 'number', unit: '組' },
+                  { id: 'cf_cur_brand', label: '品牌', type: 'text' }
+                ],
+                items: [
+                  {
+                    id: 'item_cur_ikea',
+                    name: 'IKEA 窗簾＋窗簾架 (共4組)',
+                    price: 0,
+                    status: 'considering',
+                    url: 'https://www.ikea.com.tw/zh/products/curtains-and-blinds',
+                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=IKEA+%E7%AA%97%E7%B0%BE%E7%B5%84+x4',
+                    pros: '可自行依窗高修改長度、遮光簾與紗簾搭配彈性高',
+                    cons: '需丈量四扇窗戶實際寬高後計算總價',
+                    customValues: {
+                      'cf_cur_qty': '4',
+                      'cf_cur_brand': 'IKEA'
+                    }
+                  }
+                ]
+              },
+              {
+                id: 'cat_massage',
+                name: '按摩椅',
+                note: '需確認客廳預留擺放空間與躺平後傾所需深度',
+                fields: [
+                  { id: 'cf_mas_brand', label: '品牌型號', type: 'text' },
+                  { id: 'cf_mas_dim', label: '擺放與展開尺寸', type: 'text' }
+                ],
+                items: [
+                  {
+                    id: 'item_mas_tbd',
+                    name: '按摩椅 (待門市試坐比較)',
+                    price: 0,
+                    status: 'considering',
+                    url: '',
+                    image: 'https://placehold.co/400x300/F2EFE9/755942?text=%E6%8C%89%E6%91%A9%E6%A4%85+(%E5%BE%85%E9%81%B8)',
+                    pros: '居家放鬆舒壓',
+                    cons: '尚未決定品牌與預算，可貼上 OSIM / Fuji / 輝葉網址比較',
+                    customValues: {
+                      'cf_mas_brand': '待比較各品牌',
+                      'cf_mas_dim': '需預留前滑零重力空間'
                     }
                   }
                 ]
@@ -685,79 +1017,144 @@
           },
           {
             id: 'room_kitchen',
-            name: '廚房與陽台',
+            name: '廚房',
             icon: 'fa-kitchen-set',
             categories: [
               {
                 id: 'cat_fridge',
-                name: '變頻電冰箱',
-                note: '冰箱預留位寬度 75cm，需注意左右散熱空間與開門方向',
+                name: '冰箱',
+                note: '預估預算約 NT$ 35,000，優先考慮 Panasonic 變頻電冰箱',
                 fields: [
-                  { id: 'cf_f1', label: '總容量', type: 'number', unit: 'L' },
-                  { id: 'cf_f2', label: '機身寬x深x高', type: 'text' },
-                  { id: 'cf_f3', label: '能效等級', type: 'select', options: ['1級能效', '2級能效', '3級能效'] },
-                  { id: 'cf_f4', label: '自動製冰功能', type: 'boolean' }
+                  { id: 'cf_fr_brand', label: '品牌型號', type: 'text' },
+                  { id: 'cf_fr_spec', label: '容量與門數規格', type: 'text' }
                 ],
                 items: [
                   {
-                    id: 'item_fr_1',
-                    name: 'Panasonic 國際牌 498L 玻璃三門冰箱',
-                    price: 34900,
-                    status: 'selected',
-                    url: 'https://www.panasonic.com/tw/',
-                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=Panasonic+498L+%E5%86%B0%E7%AE%B1',
-                    pros: '寬度僅 68.5cm 完美契合空間、-3°C微凍結生鮮免解凍、1級能效可申請退稅',
-                    cons: '玻璃鏡面門板較容易留指紋需常擦拭',
-                    customValues: {
-                      'cf_f1': '498',
-                      'cf_f2': '68.5 x 69.5 x 183.2 cm',
-                      'cf_f3': '1級能效',
-                      'cf_f4': '是'
-                    }
-                  },
-                  {
-                    id: 'item_fr_2',
-                    name: 'HITACHI 日立 475L 日本製五門冰箱',
-                    price: 48900,
+                    id: 'item_fr_panasonic',
+                    name: 'Panasonic 變頻電冰箱 (待定型號)',
+                    price: 35000,
                     status: 'considering',
-                    url: 'https://www.hitachi-homeappliances.com.tw/',
-                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=HITACHI+475L+%E4%BA%94%E9%96%80%E5%86%B0%E7%AE%B1',
-                    pros: '日本原裝進口、真空冰溫室保鮮極佳、超薄機身 60cm 寬',
-                    cons: '預算超出較多、冷凍室分層較細大盒裝需調整擺法',
+                    url: 'https://www.panasonic.com/tw/consumer/refrigerator.html',
+                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=Panasonic+%E5%86%B0%E7%AE%B1',
+                    pros: '一級能效省電可退稅、-3°C微凍結保鮮實用',
+                    cons: '需丈量廚房冰箱預留位寬高深',
                     customValues: {
-                      'cf_f1': '475',
-                      'cf_f2': '60.0 x 69.9 x 183.3 cm',
-                      'cf_f3': '1級能效',
-                      'cf_f4': '是'
+                      'cf_fr_brand': 'Panasonic?',
+                      'cf_fr_spec': '待確認公升數與門數'
                     }
                   }
                 ]
               },
               {
-                id: 'cat_washer',
-                name: '洗脫烘滾筒洗衣機',
-                note: '陽台水龍頭高度 115cm，門寬 72cm',
+                id: 'cat_dishdryer',
+                name: '烘碗機',
+                note: '確認流理台上方懸掛空間或檯面擺放位置',
                 fields: [
-                  { id: 'cf_w1', label: '洗衣／乾衣容量', type: 'text' },
-                  { id: 'cf_w2', label: '機身寬x深x高', type: 'text' },
-                  { id: 'cf_w3', label: '烘乾技術', type: 'select', options: ['HeatPump熱泵式', '冷凝式', '水冷式'] },
-                  { id: 'cf_w4', label: '洗劑自動投入', type: 'boolean' }
+                  { id: 'cf_dd_mount', label: '安裝方式', type: 'text' },
+                  { id: 'cf_dd_brand', label: '品牌型號', type: 'text' }
                 ],
                 items: [
                   {
-                    id: 'item_w_1',
-                    name: 'LG 樂金 15kg 蒸氣洗脫烘滾筒洗衣機',
-                    price: 32900,
-                    status: 'shortlisted',
-                    url: 'https://www.lg.com/tw',
-                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=LG+15kg+%E6%B4%97%E8%84%AB%E7%83%98',
-                    pros: 'AI DD智慧偵測衣料、蒸氣殺菌除蟎、ThinQ App遠端操控',
-                    cons: '高溫烘乾耗時較長，厚重棉被建議分批',
+                    id: 'item_dd_tbd',
+                    name: '烘碗機 (待選購)',
+                    price: 0,
+                    status: 'considering',
+                    url: '',
+                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=%E7%83%98%E7%A2%97%E6%A9%9F+(%E5%BE%85%E9%81%B8)',
+                    pros: '紫外線／熱風烘乾殺菌、保持餐具乾燥衛生',
+                    cons: '待決定懸掛式（櫻花/林內/喜特麗）或桌上型',
                     customValues: {
-                      'cf_w1': '洗 15kg / 烘 8kg',
-                      'cf_w2': '64.5 x 77.0 x 94.0 cm',
-                      'cf_w3': '冷凝式',
-                      'cf_w4': '是'
+                      'cf_dd_mount': '懸掛式 / 桌上型待確認',
+                      'cf_dd_brand': '待比較'
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'room_dining',
+            name: '餐廳',
+            icon: 'fa-utensils',
+            categories: [
+              {
+                id: 'cat_dining_table',
+                name: '餐桌',
+                note: '配合 4 張餐椅之四人餐桌尺寸',
+                fields: [
+                  { id: 'cf_dt_brand', label: '品牌', type: 'text' },
+                  { id: 'cf_dt_size', label: '桌面尺寸與材質', type: 'text' }
+                ],
+                items: [
+                  {
+                    id: 'item_dt_ikea',
+                    name: 'IKEA 餐桌',
+                    price: 0,
+                    status: 'considering',
+                    url: 'https://www.ikea.com.tw/zh/products/dining-tables',
+                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=IKEA+%E9%A4%90%E6%A1%8C',
+                    pros: '有多款延伸餐桌可選、木質調溫馨好搭配',
+                    cons: '待現場挑選桌面材質與確認價格',
+                    customValues: {
+                      'cf_dt_brand': 'IKEA',
+                      'cf_dt_size': '四人座餐桌尺寸待確認'
+                    }
+                  }
+                ]
+              },
+              {
+                id: 'cat_dining_chairs',
+                name: '椅子（數量：4）',
+                note: '共需採購 4 張餐椅',
+                fields: [
+                  { id: 'cf_dc_qty', label: '採購數量', type: 'number', unit: '張' },
+                  { id: 'cf_dc_brand', label: '品牌', type: 'text' }
+                ],
+                items: [
+                  {
+                    id: 'item_dc_ikea',
+                    name: 'IKEA 餐椅 (共4張)',
+                    price: 0,
+                    status: 'considering',
+                    url: 'https://www.ikea.com.tw/zh/products/dining-chairs',
+                    image: 'https://placehold.co/400x300/F2EFE9/755942?text=IKEA+%E9%A4%90%E6%A4%85+x4',
+                    pros: '可與餐桌成套搭配、坐墊可拆洗或加購椅墊',
+                    cons: '待試坐確認單張售價 × 4',
+                    customValues: {
+                      'cf_dc_qty': '4',
+                      'cf_dc_brand': 'IKEA'
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'room_bath',
+            name: '客衛浴',
+            icon: 'fa-bath',
+            categories: [
+              {
+                id: 'cat_shower_curtain',
+                name: '伸縮桿＋浴簾',
+                note: '客衛浴乾濕分離使用，需先量測牆面寬度與高度',
+                fields: [
+                  { id: 'cf_sc_brand', label: '品牌', type: 'text' },
+                  { id: 'cf_sc_size', label: '牆面寬度與簾長規格', type: 'text' }
+                ],
+                items: [
+                  {
+                    id: 'item_sc_ikea',
+                    name: 'IKEA 浴簾伸縮桿＋防潑水浴簾',
+                    price: 0,
+                    status: 'considering',
+                    url: 'https://www.ikea.com.tw/zh/products/bathroom-textiles/shower-curtains',
+                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=IKEA+%E4%BC%B8%E7%B8%AE%E6%A1%BF%EF%BC%8B%E6%B5%B4%E7%B0%BE',
+                    pros: '免鑽孔安裝快速、花色簡約耐看、價格親民',
+                    cons: '需先測量浴室兩牆間距選擇對應伸縮桿長度',
+                    customValues: {
+                      'cf_sc_brand': 'IKEA',
+                      'cf_sc_size': '待測量淋浴區寬度'
                     }
                   }
                 ]
@@ -771,6 +1168,8 @@
     // Application State
     let appState = null;
     let currentUploadedImageDataUrl = '';
+    let currentExtractMode = 'url';
+    let toastTimeoutId = null;
 
     // Initialize Application
     function initApp() {
@@ -1062,6 +1461,10 @@
             </div>
 
             <div class="flex items-center gap-2.5 flex-wrap">
+              <button onclick="openExtractModal()" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300/80 text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-2xs">
+                <i class="fa-solid fa-wand-magic-sparkles text-amber-600"></i>
+                <span>✨ 貼網址自動擷取</span>
+              </button>
               <button onclick="openFieldsModal()" class="px-3.5 py-2 rounded-xl bg-white hover:bg-wood-50 text-wood-700 border border-wood-300 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 shadow-2xs">
                 <i class="fa-solid fa-sliders"></i>
                 <span>+ 自訂比較項目 (${fields.length})</span>
@@ -1084,6 +1487,9 @@
                 目前此品項已設定 <strong class="text-stone-700">${fields.length} 個</strong>專屬比較規格欄位。您可以先調整比較欄位，或立即新增第一個品牌開始比較！
               </p>
               <div class="flex items-center justify-center gap-3 flex-wrap">
+                <button onclick="openExtractModal()" class="px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-sm font-semibold transition flex items-center gap-1.5">
+                  <i class="fa-solid fa-wand-magic-sparkles text-amber-600"></i> 貼網址自動擷取
+                </button>
                 <button onclick="openFieldsModal()" class="px-4 py-2.5 rounded-xl bg-white hover:bg-stone-50 text-stone-700 border border-stone-300 text-sm font-medium transition">
                   設定比較項目欄位
                 </button>
@@ -1666,6 +2072,7 @@
       // Reset inputs
       document.getElementById('itemImageFileInput').value = '';
       currentUploadedImageDataUrl = '';
+      hideInlineExtractBanner();
 
       let existingItem = null;
       if (itemId) {
@@ -2022,49 +2429,38 @@
 
     function confirmResetSample() {
       openConfirmDialog(
-        '重新載入範例資料',
-        '這將會把目前的清單重置為預設的「新家傢俱與家電範例資料」（建議先匯出備份）。確定要繼續嗎？',
+        '載入 Google 試算表「待買物品」清單',
+        '這將會把目前的清單載入為您 Google 試算表中的 6 個空間與 15 項待買清單（建議若已有修改可先匯出備份）。確定要載入嗎？',
         () => {
           appState = getDefaultSampleData();
           saveState();
           renderAll();
-          showToast('已載入預設範例資料');
+          showToast('已成功載入試算表「待買物品」清單！');
         }
       );
     }
 
     // ==================== MODAL & TOAST UTILITIES ====================
 
-    function openModal(id) {
-      const el = document.getElementById(id);
+    function openModal(modalId) {
+      const el = document.getElementById(modalId);
+      if (!el) return;
       el.classList.remove('hidden');
       el.classList.add('flex');
     }
 
-    function closeModal(id) {
-      const el = document.getElementById(id);
+    function closeModal(modalId) {
+      const el = document.getElementById(modalId);
+      if (!el) return;
       el.classList.add('hidden');
       el.classList.remove('flex');
     }
 
-    let pendingConfirmCallback = null;
-    function openConfirmDialog(title, message, onConfirm) {
-      document.getElementById('confirmDialogTitle').textContent = title;
-      document.getElementById('confirmDialogMessage').textContent = message;
-      pendingConfirmCallback = onConfirm;
-      const btn = document.getElementById('confirmDialogActionBtn');
-      btn.onclick = () => {
-        closeModal('confirmDialogModal');
-        if (pendingConfirmCallback) pendingConfirmCallback();
-      };
-      openModal('confirmDialogModal');
-    }
-
-    let toastTimer = null;
     function showToast(message, type = 'success') {
       const toast = document.getElementById('toastNotification');
       const msgEl = document.getElementById('toastMessage');
       const iconEl = document.getElementById('toastIcon');
+      if (!toast || !msgEl || !iconEl) return;
 
       msgEl.textContent = message;
       if (type === 'error') {
@@ -2074,21 +2470,577 @@
       }
 
       toast.classList.remove('translate-y-20', 'opacity-0');
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => {
+      if (toastTimeoutId) clearTimeout(toastTimeoutId);
+      toastTimeoutId = setTimeout(() => {
         toast.classList.add('translate-y-20', 'opacity-0');
-      }, 2800);
+      }, 3200);
     }
 
-    // Close modals when clicking backdrop
-    window.addEventListener('click', (e) => {
-      if (e.target.id && e.target.id.endsWith('Modal')) {
-        closeModal(e.target.id);
+    function openConfirmDialog(title, message, onConfirm) {
+      document.getElementById('confirmDialogTitle').textContent = title;
+      document.getElementById('confirmDialogMessage').textContent = message;
+      const actionBtn = document.getElementById('confirmDialogActionBtn');
+      const newBtn = actionBtn.cloneNode(true);
+      actionBtn.parentNode.replaceChild(newBtn, actionBtn);
+      newBtn.addEventListener('click', () => {
+        closeModal('confirmDialogModal');
+        if (typeof onConfirm === 'function') onConfirm();
+      });
+      openModal('confirmDialogModal');
+    }
+
+    // ==================== AI SETTINGS & EXTRACT MODAL CONTROLLERS ====================
+
+    function getStoredGeminiKey() {
+      return localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+    }
+
+    function updateAiKeyStatusUI() {
+      const key = getStoredGeminiKey().trim();
+      const dot = document.getElementById('aiKeyStatusDot');
+      const statusText = document.getElementById('extractEngineStatusText');
+      if (dot) {
+        dot.className = key ? 'w-2 h-2 rounded-full bg-emerald-500' : 'w-2 h-2 rounded-full bg-stone-300';
       }
-    });
+      if (statusText) {
+        statusText.textContent = key
+          ? '目前解析引擎：Gemini AI 深度智慧解析（已啟用）'
+          : '目前解析引擎：內建智慧規則引擎（免金鑰）';
+      }
+    }
+
+    function openAiSettingsModal() {
+      document.getElementById('geminiApiKeyInput').value = getStoredGeminiKey();
+      openModal('aiSettingsModal');
+    }
+
+    function saveGeminiApiKey() {
+      const val = document.getElementById('geminiApiKeyInput').value.trim();
+      localStorage.setItem(GEMINI_KEY_STORAGE, val);
+      updateAiKeyStatusUI();
+      closeModal('aiSettingsModal');
+      showToast(val ? '已儲存 Gemini AI 解析金鑰' : '已切換為內建規則引擎');
+    }
+
+    function clearGeminiApiKey() {
+      localStorage.removeItem(GEMINI_KEY_STORAGE);
+      document.getElementById('geminiApiKeyInput').value = '';
+      updateAiKeyStatusUI();
+      showToast('已清除 Gemini API Key');
+    }
+
+    function openExtractModal() {
+      const room = getActiveRoom();
+      const cat = getActiveCategory(room);
+      if (!cat) return;
+
+      document.getElementById('extractModalSubtitle').textContent = `目標品項：${room.name} ＞ ${cat.name}（自動對應 ${(cat.fields || []).length} 項自訂規格）`;
+      document.getElementById('extractUrlInput').value = '';
+      document.getElementById('extractFallbackUrlInput').value = '';
+      document.getElementById('extractRawTextInput').value = '';
+      document.getElementById('extractProgressBox').classList.add('hidden');
+      document.getElementById('extractErrorBox').classList.add('hidden');
+
+      switchExtractMode('url');
+      updateAiKeyStatusUI();
+      openModal('extractModal');
+      setTimeout(() => document.getElementById('extractUrlInput').focus(), 100);
+    }
+
+    function switchExtractMode(mode) {
+      currentExtractMode = mode;
+      const tabUrl = document.getElementById('extractTabUrl');
+      const tabText = document.getElementById('extractTabText');
+      const boxUrl = document.getElementById('extractModeUrlBox');
+      const boxText = document.getElementById('extractModeTextBox');
+
+      document.getElementById('extractErrorBox').classList.add('hidden');
+
+      if (mode === 'url') {
+        tabUrl.className = 'py-2 px-3 rounded-lg bg-white text-stone-800 shadow-2xs transition flex items-center justify-center gap-1.5';
+        tabText.className = 'py-2 px-3 rounded-lg text-stone-500 hover:text-stone-700 transition flex items-center justify-center gap-1.5';
+        boxUrl.classList.remove('hidden');
+        boxText.classList.add('hidden');
+      } else {
+        tabText.className = 'py-2 px-3 rounded-lg bg-white text-stone-800 shadow-2xs transition flex items-center justify-center gap-1.5';
+        tabUrl.className = 'py-2 px-3 rounded-lg text-stone-500 hover:text-stone-700 transition flex items-center justify-center gap-1.5';
+        boxText.classList.remove('hidden');
+        boxUrl.classList.add('hidden');
+      }
+    }
+
+    // Fetch webpage content via multi-proxy & Microlink structured extractor
+    async function fetchWebpageContent(targetUrl) {
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(targetUrl);
+      } catch (e) {
+        throw new Error('請輸入完整且有效的網址（需包含 https:// 或 http://）');
+      }
+
+      let extractedMeta = { title: '', image: '', description: '', rawText: '', detectedPrice: '' };
+
+      // Attempt 1: Microlink API (Extracts OpenGraph title, image, description, and structured data reliably)
+      try {
+        const mlRes = await fetch(`https://api.microlink.io/?url=${encodeURIComponent(parsedUrl.href)}`);
+        if (mlRes.ok) {
+          const mlJson = await mlRes.json();
+          if (mlJson.status === 'success' && mlJson.data) {
+            const d = mlJson.data;
+            if (d.title) extractedMeta.title = String(d.title).trim();
+            if (d.description) extractedMeta.description = String(d.description).trim();
+            if (d.image && d.image.url) extractedMeta.image = String(d.image.url).trim();
+            extractedMeta.rawText = `${extractedMeta.title}\n${extractedMeta.description}`;
+          }
+        }
+      } catch (err) {
+        // Proceed to next fallback
+      }
+
+      // Attempt 2: Jina Reader (Returns full webpage Markdown + image links + specs)
+      try {
+        const jinaRes = await fetch(`https://r.jina.ai/${parsedUrl.href}`, {
+          headers: { 'Accept': 'text/plain' }
+        });
+        if (jinaRes.ok) {
+          const text = await jinaRes.text();
+          if (text && text.length > 150 && !text.includes('Access Denied') && !text.includes('Just a moment...')) {
+            extractedMeta.rawText = `${extractedMeta.title}\n${extractedMeta.description}\n${text}`.slice(0, 15000);
+            if (!extractedMeta.title) {
+              const titleMatch = text.match(/^Title:\s*(.+)$/m);
+              if (titleMatch) extractedMeta.title = titleMatch[1].trim();
+            }
+            if (!extractedMeta.image) {
+              const imgMatch = text.match(/!\[.*?\]\((https?:\/\/[^\s)]+\.(?:jpg|jpeg|png|webp)[^\s)]*)\)/i) ||
+                               text.match(/!\[.*?\]\((https?:\/\/[^\s)]+)\)/i);
+              if (imgMatch) extractedMeta.image = imgMatch[1].trim();
+            }
+          }
+        }
+      } catch (err) {
+        // Fallback to AllOrigins HTML parser
+      }
+
+      // Attempt 3: AllOrigins HTML fetch to inspect OpenGraph meta tags & JSON-LD
+      if (!extractedMeta.rawText || extractedMeta.rawText.length < 250) {
+        try {
+          const aoRes = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(parsedUrl.href)}`);
+          if (aoRes.ok) {
+            const aoData = await aoRes.json();
+            const html = aoData.contents || '';
+            if (html && html.length > 300) {
+              const doc = new DOMParser().parseFromString(html, 'text/html');
+              const ogTitle = doc.querySelector('meta[property="og:title"]')?.content || doc.title || '';
+              const ogImage = doc.querySelector('meta[property="og:image"]')?.content || '';
+              const ogDesc = doc.querySelector('meta[property="og:description"]')?.content ||
+                             doc.querySelector('meta[name="description"]')?.content || '';
+
+              if (ogTitle && !extractedMeta.title) extractedMeta.title = ogTitle.trim();
+              if (ogImage && !extractedMeta.image) {
+                try {
+                  extractedMeta.image = new URL(ogImage, parsedUrl.href).href;
+                } catch (_) {
+                  extractedMeta.image = ogImage;
+                }
+              }
+              if (ogDesc && !extractedMeta.description) extractedMeta.description = ogDesc.trim();
+
+              let jsonLdSnippet = '';
+              doc.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
+                if (s.textContent.includes('price') || s.textContent.includes('Product')) {
+                  jsonLdSnippet += '\n' + s.textContent.slice(0, 3000);
+                }
+              });
+
+              doc.querySelectorAll('script, style, nav, footer, header').forEach(el => el.remove());
+              const bodyText = (doc.body?.innerText || '').replace(/\s+/g, ' ').trim();
+              extractedMeta.rawText = `${extractedMeta.title}\n${extractedMeta.description}\n${jsonLdSnippet}\n${bodyText}`.slice(0, 15000);
+            }
+          }
+        } catch (err) {
+          // Ignore if blocked
+        }
+      }
+
+      if (!extractedMeta.rawText && !extractedMeta.title) {
+        throw new Error('該購物網站設有嚴格防爬蟲阻擋（例如部分蝦皮／momo 頁面），無法遠端直接讀取；請改用「貼上網頁文字」模式！');
+      }
+
+      return extractedMeta;
+    }
+
+    // Inline Auto-Extract directly inside the Add/Edit Candidate Modal
+    function hideInlineExtractBanner() {
+      const banner = document.getElementById('inlineExtractBanner');
+      if (banner) banner.classList.add('hidden');
+    }
+
+    function showInlineExtractBanner(state, title, detail) {
+      const banner = document.getElementById('inlineExtractBanner');
+      const icon = document.getElementById('inlineExtractIcon');
+      const titleEl = document.getElementById('inlineExtractTitle');
+      const detailEl = document.getElementById('inlineExtractDetail');
+      if (!banner) return;
+
+      banner.classList.remove('hidden', 'bg-amber-50', 'border-amber-200', 'bg-emerald-50', 'border-emerald-200', 'bg-rose-50', 'border-rose-200');
+      if (state === 'loading') {
+        banner.classList.add('bg-amber-50', 'border-amber-200');
+        icon.className = 'fa-solid fa-spinner fa-spin mt-0.5 text-amber-600';
+      } else if (state === 'success') {
+        banner.classList.add('bg-emerald-50', 'border-emerald-200');
+        icon.className = 'fa-solid fa-circle-check mt-0.5 text-emerald-600';
+      } else {
+        banner.classList.add('bg-rose-50', 'border-rose-200');
+        icon.className = 'fa-solid fa-circle-exclamation mt-0.5 text-rose-600';
+      }
+      titleEl.textContent = title;
+      detailEl.textContent = detail;
+    }
+
+    function handleItemUrlPaste(event) {
+      setTimeout(() => {
+        const urlVal = document.getElementById('itemUrlInput').value.trim();
+        if (urlVal.startsWith('http://') || urlVal.startsWith('https://')) {
+          triggerInlineUrlExtract();
+        }
+      }, 60);
+    }
+
+    async function triggerInlineUrlExtract() {
+      const room = getActiveRoom();
+      const cat = getActiveCategory(room);
+      if (!cat) return;
+
+      const targetUrl = document.getElementById('itemUrlInput').value.trim();
+      if (!targetUrl) {
+        showInlineExtractBanner('error', '請先貼上商品網址', '在上方欄位貼上 http:// 或 https:// 開頭的商品頁面連結後，即可自動抓取。');
+        return;
+      }
+
+      showInlineExtractBanner('loading', '正在自動讀取商品網頁資訊...', '透過 Microlink 與網頁解析代理抓取標題、價格、主圖與規格欄位中...');
+
+      try {
+        const meta = await fetchWebpageContent(targetUrl);
+        const apiKey = getStoredGeminiKey().trim();
+        let extractedData = null;
+
+        if (apiKey) {
+          try {
+            extractedData = await parseProductWithGemini(apiKey, meta, targetUrl, cat);
+          } catch (_) {
+            extractedData = parseProductByRules(meta, targetUrl, cat);
+          }
+        } else {
+          extractedData = parseProductByRules(meta, targetUrl, cat);
+        }
+
+        const filledSummary = [];
+        if (extractedData.name && !document.getElementById('itemNameInput').value.trim()) {
+          document.getElementById('itemNameInput').value = extractedData.name;
+          filledSummary.push('品牌名稱');
+        } else if (extractedData.name) {
+          document.getElementById('itemNameInput').value = extractedData.name;
+          filledSummary.push('品牌名稱');
+        }
+
+        if (extractedData.price) {
+          document.getElementById('itemPriceInput').value = extractedData.price;
+          filledSummary.push(`價格 NT$${Number(extractedData.price).toLocaleString()}`);
+        }
+
+        if (extractedData.image) {
+          document.getElementById('itemImageUrlInput').value = extractedData.image;
+          updateImagePreviewUI(extractedData.image);
+          filledSummary.push('商品主圖');
+        }
+
+        if (extractedData.pros && !document.getElementById('itemProsInput').value.trim()) {
+          document.getElementById('itemProsInput').value = extractedData.pros;
+          filledSummary.push('特色說明');
+        }
+
+        if (extractedData.cons && !document.getElementById('itemConsInput').value.trim()) {
+          document.getElementById('itemConsInput').value = extractedData.cons;
+        }
+
+        let matchedSpecCount = 0;
+        if (extractedData.customValues) {
+          document.querySelectorAll('.custom-field-input').forEach(el => {
+            const fid = el.dataset.customFieldId;
+            if (extractedData.customValues[fid] !== undefined && extractedData.customValues[fid] !== '') {
+              el.value = extractedData.customValues[fid];
+              el.classList.add('bg-emerald-50/70', 'border-emerald-400');
+              matchedSpecCount++;
+            }
+          });
+        }
+        if (matchedSpecCount > 0) {
+          filledSummary.push(`${matchedSpecCount} 項自訂規格`);
+        }
+
+        const summaryText = filledSummary.length > 0
+          ? `已自動帶入：${filledSummary.join('、')}。若部分規格網站未公開，可手動微調或點擊右側「改貼整頁文字」補充。`
+          : '已連線讀取頁面，但該網頁規格藏在圖片中，建議點擊右側「改貼整頁文字」或手動補充。';
+
+        showInlineExtractBanner('success', '成功擷取商品網頁資訊！', summaryText);
+        showToast('已自動從網址擷取商品資料');
+      } catch (err) {
+        showInlineExtractBanner('error', '此網站阻擋直接遠端讀取', `${err.message} 您可點擊右側「改貼整頁文字」，在商品頁面按 Ctrl+A 全選複製貼上即可解析！`);
+      }
+    }
+
+    function openExtractModalWithCurrentUrl() {
+      const currentUrl = document.getElementById('itemUrlInput').value.trim();
+      closeModal('itemModal');
+      openExtractModal();
+      switchExtractMode('text');
+      if (currentUrl) {
+        document.getElementById('extractFallbackUrlInput').value = currentUrl;
+      }
+    }
+
+    // Rule-based Heuristic Parser (works 100% offline / without API key on GitHub Pages)
+    function parseProductByRules(meta, sourceUrl, category) {
+      const combinedText = `${meta.title || ''}\n${meta.description || ''}\n${meta.rawText || ''}`;
+      const lines = combinedText.split(/\n+/).map(l => l.trim()).filter(Boolean);
+
+      // 1. Product Name
+      let name = meta.title || '';
+      if (!name && lines.length > 0) {
+        name = lines.find(l => l.length >= 4 && l.length <= 80 && !l.startsWith('http')) || lines[0];
+      }
+      // Clean common ecommerce title suffixes
+      name = name.replace(/\s*[-|｜_]\s*(momo購物網|PChome.*|蝦皮購物|IKEA.*|MUJI.*|Yahoo.*|博客來.*).*$/i, '').trim();
+
+      // 2. Price Detection (NT$, $, 元, 售價, 特價)
+      let price = '';
+      const pricePatterns = [
+        /(?:NT\$|\$|售價|特價|網路價|優惠價|價格)\s*[:：]?\s*([1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{2,5})/i,
+        /"price"\s*:\s*"?(\d+(?:\.\d+)?)"?/i,
+        /([1-9]\d{0,2}(?:,\d{3})+)\s*元/
+      ];
+      for (const regex of pricePatterns) {
+        const m = combinedText.match(regex);
+        if (m && m[1]) {
+          const numeric = Math.round(Number(m[1].replace(/,/g, '')));
+          if (numeric >= 50 && numeric <= 2000000) {
+            price = numeric;
+            break;
+          }
+        }
+      }
+
+      // 3. Match Custom Fields heuristically
+      const customValues = {};
+      (category.fields || []).forEach(field => {
+        const label = field.label;
+        const unit = field.unit || '';
+
+        if (field.type === 'boolean') {
+          const keyword = label.replace(/^(是否附|是否有|是否可|有無|可否)/, '').replace(/(功能|設計)$/, '');
+          if (keyword && combinedText.includes(keyword)) {
+            const negRegex = new RegExp(`(?:無|不附|不可|沒有)${keyword}`);
+            customValues[field.id] = negRegex.test(combinedText) ? '否' : '是';
+          }
+        } else if (field.type === 'number' && unit) {
+          const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const escapedUnit = unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const numNearLabel = new RegExp(`${escapedLabel}[^\\d]{0,12}(\\d+(?:\\.\\d+)?)\\s*${escapedUnit}?`, 'i');
+          const m = combinedText.match(numNearLabel);
+          if (m && m[1]) {
+            customValues[field.id] = m[1];
+          }
+        } else if (field.type === 'select' && Array.isArray(field.options)) {
+          const matchedOpt = field.options.find(opt => combinedText.includes(opt));
+          if (matchedOpt) {
+            customValues[field.id] = matchedOpt;
+          }
+        } else {
+          // Text field: search for "Label：Value" pattern
+          const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const kvRegex = new RegExp(`${escapedLabel}\\s*[:：]\\s*([^\\n\\r|｜]{2,40})`, 'i');
+          const m = combinedText.match(kvRegex);
+          if (m && m[1]) {
+            customValues[field.id] = m[1].trim();
+          }
+        }
+      });
+
+      // 4. Extract concise description as initial Pros hint
+      let pros = '';
+      if (meta.description && meta.description.length > 8) {
+        pros = meta.description.slice(0, 140);
+      }
+
+      return {
+        name: name.slice(0, 80),
+        price,
+        image: meta.image || '',
+        url: sourceUrl || '',
+        pros,
+        cons: '',
+        customValues
+      };
+    }
+
+    // AI-Powered Structured Extraction using Gemini API
+    async function parseProductWithGemini(apiKey, meta, sourceUrl, category) {
+      const fieldsSchemaDesc = (category.fields || []).map(f => ({
+        id: f.id,
+        label: f.label,
+        type: f.type,
+        unit: f.unit || '',
+        options: f.options || []
+      }));
+
+      const prompt = `你是一位專業的居家採購與傢俱家電規格分析師。請從以下商品網頁資訊中，萃取出結構化的比較資料。
+目標品項分類：「${category.name}」
+此品項的自訂比較欄位清單：${JSON.stringify(fieldsSchemaDesc)}
+
+請嚴格回傳純 JSON 格式（不要包含 markdown 標記），欄位結構如下：
+{
+  "name": "品牌與完整商品型號名稱（繁體中文）",
+  "price": 數字價格（純整數，若找不到填 0）,
+  "image": "商品主圖網址（若無則空字串）",
+  "pros": "根據商品特色歸納 2-3 點核心優點（繁體中文，簡潔條列）",
+  "cons": "根據規格限制客觀提醒 1-2 點可能的注意事項或缺點（繁體中文）",
+  "customValues": {
+    "欄位id": "對應的值（若為 boolean 請填 '是' 或 '否'；若為 number 請只填純數字不含單位；若為 select 請從 options 中挑選最符合的一項；若找不到資訊請填空字串 ''）"
+  }
+}
+
+商品網頁標題：${meta.title || ''}
+商品網頁描述：${meta.description || ''}
+預設抓到的圖片：${meta.image || ''}
+商品網頁內文：
+${(meta.rawText || '').slice(0, 12000)}`;
+
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.2
+          }
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('Gemini API 呼叫失敗，將自動改用內建規則引擎解析');
+      }
+
+      const data = await response.json();
+      const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+      const parsed = JSON.parse(rawJson);
+
+      return {
+        name: parsed.name || meta.title || '',
+        price: Number(parsed.price) || '',
+        image: parsed.image || meta.image || '',
+        url: sourceUrl || '',
+        pros: parsed.pros || '',
+        cons: parsed.cons || '',
+        customValues: parsed.customValues || {}
+      };
+    }
+
+    async function executeProductExtraction() {
+      const room = getActiveRoom();
+      const cat = getActiveCategory(room);
+      if (!cat) return;
+
+      const progressBox = document.getElementById('extractProgressBox');
+      const progressText = document.getElementById('extractProgressText');
+      const errorBox = document.getElementById('extractErrorBox');
+      const runBtn = document.getElementById('runExtractBtn');
+
+      errorBox.classList.add('hidden');
+      progressBox.classList.remove('hidden');
+      runBtn.disabled = true;
+      runBtn.classList.add('opacity-60');
+
+      try {
+        let meta = { title: '', image: '', description: '', rawText: '' };
+        let finalUrl = '';
+
+        if (currentExtractMode === 'url') {
+          finalUrl = document.getElementById('extractUrlInput').value.trim();
+          if (!finalUrl) {
+            throw new Error('請先貼上商品網頁網址！');
+          }
+          progressText.textContent = '步驟 1/2：正在透過代理讀取商品網頁內容與主圖...';
+          meta = await fetchWebpageContent(finalUrl);
+        } else {
+          finalUrl = document.getElementById('extractFallbackUrlInput').value.trim();
+          const pastedText = document.getElementById('extractRawTextInput').value.trim();
+          if (!pastedText) {
+            throw new Error('請先貼上商品網頁的複製文字！');
+          }
+          meta.rawText = pastedText.slice(0, 15000);
+          const firstLine = pastedText.split('\n').map(s => s.trim()).find(s => s.length >= 4 && s.length <= 80);
+          meta.title = firstLine || '';
+        }
+
+        progressText.textContent = '步驟 2/2：正在解析商品規格並對應自訂比較欄位...';
+        const apiKey = getStoredGeminiKey().trim();
+        let extractedData = null;
+
+        if (apiKey) {
+          try {
+            extractedData = await parseProductWithGemini(apiKey, meta, finalUrl, cat);
+          } catch (aiErr) {
+            extractedData = parseProductByRules(meta, finalUrl, cat);
+          }
+        } else {
+          extractedData = parseProductByRules(meta, finalUrl, cat);
+        }
+
+        // Close extract modal & populate candidate item modal
+        closeModal('extractModal');
+        openItemModal(null);
+
+        document.getElementById('itemModalTitle').textContent = '✨ 確認自動擷取的商品資料';
+        document.getElementById('itemNameInput').value = extractedData.name || '';
+        document.getElementById('itemPriceInput').value = extractedData.price || '';
+        document.getElementById('itemUrlInput').value = extractedData.url || '';
+        document.getElementById('itemProsInput').value = extractedData.pros || '';
+        document.getElementById('itemConsInput').value = extractedData.cons || '';
+
+        if (extractedData.image) {
+          document.getElementById('itemImageUrlInput').value = extractedData.image;
+          updateImagePreviewUI(extractedData.image);
+        }
+
+        // Populate custom fields
+        if (extractedData.customValues) {
+          document.querySelectorAll('.custom-field-input').forEach(el => {
+            const fid = el.dataset.customFieldId;
+            if (extractedData.customValues[fid] !== undefined && extractedData.customValues[fid] !== '') {
+              el.value = extractedData.customValues[fid];
+              el.classList.add('bg-emerald-50/70', 'border-emerald-400');
+            }
+          });
+        }
+
+        showToast('已自動帶入商品資訊，請確認微調後儲存！');
+      } catch (err) {
+        document.getElementById('extractErrorTitle').textContent = currentExtractMode === 'url' ? '無法直接讀取該網址' : '解析失敗';
+        document.getElementById('extractErrorDetail').textContent = err.message || '發生未知錯誤，請改用貼上網頁文字模式。';
+        errorBox.classList.remove('hidden');
+      } finally {
+        progressBox.classList.add('hidden');
+        runBtn.disabled = false;
+        runBtn.classList.remove('opacity-60');
+      }
+    }
 
     // Boot App
-    window.addEventListener('DOMContentLoaded', initApp);
+    window.addEventListener('DOMContentLoaded', () => {
+      initApp();
+      updateAiKeyStatusUI();
+    });
   </script>
 </body>
 </html>
