@@ -12,6 +12,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
   <!-- Font Awesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <!-- LZ-String for compact URL state sharing -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
+  <!-- Gun.js for Zero-Signup Real-Time P2P Family Sync -->
+  <script src="https://cdn.jsdelivr.net/npm/gun/gun.js"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -87,9 +91,18 @@
 
       <!-- Data Management Actions -->
       <div class="flex items-center gap-2 flex-wrap">
+        <button onclick="openCollabModal()" id="collabHeaderBtn" class="px-3.5 py-2 rounded-xl bg-sage-500 hover:bg-sage-600 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-xs" title="輸入家庭房間碼，與家人即時同步編輯同一份清單">
+          <span id="collabStatusDot" class="w-2 h-2 rounded-full bg-amber-300"></span>
+          <i class="fa-solid fa-people-roof"></i>
+          <span id="collabHeaderText">多人即時協作</span>
+        </button>
+        <button onclick="generateAndCopyShareUrl()" class="px-3 py-2 rounded-xl bg-wood-500 hover:bg-wood-600 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-xs" title="複製協作連結或清單快照網址傳給家人">
+          <i class="fa-solid fa-share-nodes"></i>
+          <span>🔗 複製分享網址</span>
+        </button>
         <button onclick="openAiSettingsModal()" id="aiKeyHeaderBtn" class="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 border border-amber-200/80" title="設定 Gemini AI 智慧解析金鑰">
           <i class="fa-solid fa-wand-magic-sparkles text-amber-600"></i>
-          <span>AI 解析設定</span>
+          <span class="hidden sm:inline">AI 解析設定</span>
           <span id="aiKeyStatusDot" class="w-2 h-2 rounded-full bg-stone-300"></span>
         </button>
         <button onclick="openBudgetBreakdownModal()" class="px-3 py-2 rounded-xl bg-sage-50 hover:bg-sage-100 text-sage-700 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 border border-sage-200/70">
@@ -151,12 +164,82 @@
   <!-- Footer -->
   <footer class="bg-white border-t border-stone-200/70 py-4 mt-12">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between text-xs text-stone-400 gap-2">
-      <div>所有資料皆自動儲存於您的瀏覽器本機空間 (LocalStorage)，建議定期點擊右上角「匯出備份」保存紀錄。</div>
+      <div>支援單機儲存與「多人即時協作房間碼」同步，建議定期點擊右上角「匯出備份」保存紀錄。</div>
       <div>新家採購好幫手 ・ 祝您喬遷愉快</div>
     </div>
   </footer>
 
   <!-- ==================== MODALS ==================== -->
+
+  <!-- 0. Real-Time Family Collaboration Modal -->
+  <div id="collabModal" class="fixed inset-0 bg-stone-900/40 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-stone-100">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-lg font-bold text-stone-800 flex items-center gap-2">
+          <i class="fa-solid fa-people-roof text-sage-600"></i>
+          <span>家人即時協作同步（免註冊）</span>
+        </h3>
+        <button onclick="closeModal('collabModal')" class="text-stone-400 hover:text-stone-600 p-1 rounded-lg">
+          <i class="fa-solid fa-xmark text-lg"></i>
+        </button>
+      </div>
+
+      <div class="space-y-4 text-sm text-stone-600">
+        <p class="text-xs leading-relaxed">
+          只要您和家人在各自手機或電腦輸入<strong>同一組「家庭房間碼」</strong>並點擊連線，兩邊的新增、修改與價格變動就會<strong>自動即時同步</strong>，不需要申請任何帳號！
+        </p>
+
+        <!-- Current Connection Status Card -->
+        <div id="collabConnectedCard" class="hidden bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2 text-emerald-800 font-bold text-xs sm:text-sm">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span>已連線房間：<span id="collabCurrentRoomLabel" class="font-mono underline"></span></span>
+            </div>
+            <button type="button" onclick="disconnectCollabRoom()" class="text-xs text-rose-600 hover:underline font-medium">
+              中斷連線
+            </button>
+          </div>
+          <div class="text-[11px] text-emerald-700" id="collabLastSyncText">目前與雲端協作空間保持即時同步中</div>
+          <div class="flex gap-2 pt-1">
+            <button type="button" onclick="copyCollabInviteUrl()" class="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5">
+              <i class="fa-solid fa-link"></i>
+              <span>複製協作邀請短網址</span>
+            </button>
+            <button type="button" onclick="forcePushLocalToCollab()" class="py-2 px-3 rounded-lg bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-medium transition" title="將我目前畫面的資料強制覆蓋同步給所有人">
+              強制推送本機資料
+            </button>
+          </div>
+        </div>
+
+        <!-- Join / Create Room Form -->
+        <form onsubmit="connectCollabRoomFromForm(event)" class="space-y-3">
+          <div>
+            <label class="block text-xs font-semibold text-stone-700 mb-1">輸入自訂家庭房間碼（建議 6 碼以上英數字）</label>
+            <div class="flex gap-2">
+              <input type="text" id="collabRoomCodeInput" required minlength="4" maxlength="32" placeholder="例如：chen-newhome-2026" class="flex-1 px-3.5 py-2 rounded-xl border border-stone-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-sage-500/30 focus:border-sage-500" />
+              <button type="button" onclick="generateRandomRoomCode()" class="px-3 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-medium shrink-0" title="隨機產生一組專屬房間碼">
+                隨機產生
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-amber-50/80 border border-amber-200/70 rounded-xl p-2.5 text-[11px] text-amber-800 leading-relaxed">
+            <i class="fa-solid fa-shield-halved text-amber-600 mr-1"></i>
+            提醒：任何人只要知道這組房間碼都能加入編輯，建議設定較獨特的英文＋數字組合（例如 <code>wanghome8899</code>）。
+          </div>
+
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="closeModal('collabModal')" class="px-4 py-2 rounded-xl text-sm font-medium text-stone-600 hover:bg-stone-100">關閉</button>
+            <button type="submit" class="px-5 py-2 rounded-xl text-sm font-medium bg-sage-500 hover:bg-sage-600 text-white shadow-sm flex items-center gap-1.5">
+              <i class="fa-solid fa-plug"></i>
+              <span>立即連線協作</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
 
   <!-- 1. Room Add/Edit Modal -->
   <div id="roomModal" class="fixed inset-0 bg-stone-900/40 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
@@ -609,6 +692,40 @@
     </div>
   </div>
 
+  <!-- 7. Share URL Modal (Fallback & Link Preview) -->
+  <div id="shareUrlModal" class="fixed inset-0 bg-stone-900/40 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-stone-100">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-lg font-bold text-stone-800 flex items-center gap-2">
+          <i class="fa-solid fa-share-nodes text-wood-500"></i>
+          <span>已產生最新清單分享網址</span>
+        </h3>
+        <button onclick="closeModal('shareUrlModal')" class="text-stone-400 hover:text-stone-600 p-1 rounded-lg">
+          <i class="fa-solid fa-xmark text-lg"></i>
+        </button>
+      </div>
+      <div class="space-y-3 text-sm text-stone-600">
+        <p class="text-xs leading-relaxed">
+          這串網址已包含您目前所有的房間分類、自訂比較欄位、候選品牌與備註。只要把這串連結傳給家人，對方點開就能直接看到您最新的修改！
+        </p>
+        <div id="shareUrlWarningBox" class="hidden bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-xs leading-relaxed">
+          <i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i>
+          <span id="shareUrlWarningText"></span>
+        </div>
+        <div>
+          <textarea id="shareUrlTextarea" rows="3" readonly onclick="this.select()" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-stone-50 text-xs text-stone-700 font-mono focus:outline-none focus:border-wood-500"></textarea>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-4 mt-4 border-t border-stone-100">
+        <button type="button" onclick="closeModal('shareUrlModal')" class="px-4 py-2 rounded-xl text-sm font-medium text-stone-600 hover:bg-stone-100">關閉</button>
+        <button type="button" onclick="copyShareUrlFromTextarea()" class="px-5 py-2 rounded-xl text-sm font-medium bg-wood-500 hover:bg-wood-600 text-white flex items-center gap-1.5">
+          <i class="fa-regular fa-copy"></i>
+          <span>再次複製網址</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toastNotification" class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none">
     <div class="bg-stone-800 text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-2.5 text-sm font-medium">
@@ -621,6 +738,19 @@
   <script>
     const STORAGE_KEY = 'newhome_furniture_planner_v2';
     const GEMINI_KEY_STORAGE = 'newhome_gemini_api_key_v1';
+    const COLLAB_ROOM_STORAGE = 'newhome_collab_room_code_v1';
+
+    // Gun.js Public Relay Peers for Zero-Signup Real-Time Sync
+    const GUN_RELAYS = [
+      'https://gun-manhattan.herokuapp.com/gun',
+      'https://relay.peer.ooo/gun',
+      'https://peer.wallie.io/gun'
+    ];
+    let gunInstance = null;
+    let gunRoomNode = null;
+    let activeCollabRoomCode = '';
+    let lastSyncedPayloadHash = '';
+    let isApplyingRemoteUpdate = false;
 
     // Available Room Icons
     const ROOM_ICONS = [
@@ -964,23 +1094,23 @@
                 ]
               },
               {
-                id: 'cat_curtains',
-                name: '窗簾＋窗簾架（數量：4）',
-                note: '全室共需採購 4 組窗簾與窗簾桿／軌道',
+                id: 'cat_curtain',
+                name: '窗簾＋窗簾架',
+                note: '共需採購 4 組，預計於 IKEA 選購',
                 fields: [
-                  { id: 'cf_cur_qty', label: '採購數量', type: 'number', unit: '組' },
+                  { id: 'cf_cur_qty', label: '數量', type: 'number', unit: '組' },
                   { id: 'cf_cur_brand', label: '品牌', type: 'text' }
                 ],
                 items: [
                   {
                     id: 'item_cur_ikea',
-                    name: 'IKEA 窗簾＋窗簾架 (共4組)',
+                    name: 'IKEA 窗簾＋窗簾架 (4組)',
                     price: 0,
                     status: 'considering',
                     url: 'https://www.ikea.com.tw/zh/products/curtains-and-blinds',
-                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=IKEA+%E7%AA%97%E7%B0%BE%E7%B5%84+x4',
-                    pros: '可自行依窗高修改長度、遮光簾與紗簾搭配彈性高',
-                    cons: '需丈量四扇窗戶實際寬高後計算總價',
+                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=IKEA+%E7%AA%97%E7%B0%BE%EF%BC%8B%E7%AA%97%E7%B0%BE%E6%9E%B6',
+                    pros: '軌道與窗簾款式齊全、可自行裁切或搭配遮光內襯',
+                    cons: '需確認各扇窗戶實際寬高尺寸與報價',
                     customValues: {
                       'cf_cur_qty': '4',
                       'cf_cur_brand': 'IKEA'
@@ -991,27 +1121,12 @@
               {
                 id: 'cat_massage',
                 name: '按摩椅',
-                note: '需確認客廳預留擺放空間與躺平後傾所需深度',
+                note: '客廳預留擺放空間，待比較品牌與尺寸',
                 fields: [
-                  { id: 'cf_mas_brand', label: '品牌型號', type: 'text' },
-                  { id: 'cf_mas_dim', label: '擺放與展開尺寸', type: 'text' }
+                  { id: 'cf_mas_size', label: '機身與展開尺寸', type: 'text' },
+                  { id: 'cf_mas_feature', label: '按摩特色', type: 'text' }
                 ],
-                items: [
-                  {
-                    id: 'item_mas_tbd',
-                    name: '按摩椅 (待門市試坐比較)',
-                    price: 0,
-                    status: 'considering',
-                    url: '',
-                    image: 'https://placehold.co/400x300/F2EFE9/755942?text=%E6%8C%89%E6%91%A9%E6%A4%85+(%E5%BE%85%E9%81%B8)',
-                    pros: '居家放鬆舒壓',
-                    cons: '尚未決定品牌與預算，可貼上 OSIM / Fuji / 輝葉網址比較',
-                    customValues: {
-                      'cf_mas_brand': '待比較各品牌',
-                      'cf_mas_dim': '需預留前滑零重力空間'
-                    }
-                  }
-                ]
+                items: []
               }
             ]
           },
@@ -1023,24 +1138,26 @@
               {
                 id: 'cat_fridge',
                 name: '冰箱',
-                note: '預估預算約 NT$ 35,000，優先考慮 Panasonic 變頻電冰箱',
+                note: '預估預算約 NT$ 35,000，優先考慮 Panasonic 變頻冰箱',
                 fields: [
-                  { id: 'cf_fr_brand', label: '品牌型號', type: 'text' },
-                  { id: 'cf_fr_spec', label: '容量與門數規格', type: 'text' }
+                  { id: 'cf_fri_brand', label: '品牌與型號', type: 'text' },
+                  { id: 'cf_fri_cap', label: '公升數與門數', type: 'text' },
+                  { id: 'cf_fri_dim', label: '寬深高尺寸', type: 'text' }
                 ],
                 items: [
                   {
-                    id: 'item_fr_panasonic',
+                    id: 'item_fri_panasonic',
                     name: 'Panasonic 變頻電冰箱 (待定型號)',
                     price: 35000,
                     status: 'considering',
-                    url: 'https://www.panasonic.com/tw/consumer/refrigerator.html',
-                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=Panasonic+%E5%86%B0%E7%AE%B1',
-                    pros: '一級能效省電可退稅、-3°C微凍結保鮮實用',
-                    cons: '需丈量廚房冰箱預留位寬高深',
+                    url: 'https://www.panasonic.com/tw/',
+                    image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=Panasonic+%E9%9B%BB%E5%86%B0%E7%AE%B1',
+                    pros: '一級能效省電、-3°C 微凍結保鮮口碑佳、可申請退稅補助',
+                    cons: '待量測廚房冰箱位寬深高後選定型號',
                     customValues: {
-                      'cf_fr_brand': 'Panasonic?',
-                      'cf_fr_spec': '待確認公升數與門數'
+                      'cf_fri_brand': 'Panasonic?',
+                      'cf_fri_cap': '待確認公升數',
+                      'cf_fri_dim': '待量測廚房預留空間'
                     }
                   }
                 ]
@@ -1048,27 +1165,12 @@
               {
                 id: 'cat_dishdryer',
                 name: '烘碗機',
-                note: '確認流理台上方懸掛空間或檯面擺放位置',
+                note: '待確認懸掛式或落地式／桌上型規格',
                 fields: [
-                  { id: 'cf_dd_mount', label: '安裝方式', type: 'text' },
-                  { id: 'cf_dd_brand', label: '品牌型號', type: 'text' }
+                  { id: 'cf_dd_type', label: '安裝型式', type: 'text' },
+                  { id: 'cf_dd_size', label: '尺寸規格', type: 'text' }
                 ],
-                items: [
-                  {
-                    id: 'item_dd_tbd',
-                    name: '烘碗機 (待選購)',
-                    price: 0,
-                    status: 'considering',
-                    url: '',
-                    image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=%E7%83%98%E7%A2%97%E6%A9%9F+(%E5%BE%85%E9%81%B8)',
-                    pros: '紫外線／熱風烘乾殺菌、保持餐具乾燥衛生',
-                    cons: '待決定懸掛式（櫻花/林內/喜特麗）或桌上型',
-                    customValues: {
-                      'cf_dd_mount': '懸掛式 / 桌上型待確認',
-                      'cf_dd_brand': '待比較'
-                    }
-                  }
-                ]
+                items: []
               }
             ]
           },
@@ -1080,46 +1182,46 @@
               {
                 id: 'cat_dining_table',
                 name: '餐桌',
-                note: '配合 4 張餐椅之四人餐桌尺寸',
+                note: '預計前往 IKEA 挑選 4 人座餐桌',
                 fields: [
                   { id: 'cf_dt_brand', label: '品牌', type: 'text' },
-                  { id: 'cf_dt_size', label: '桌面尺寸與材質', type: 'text' }
+                  { id: 'cf_dt_size', label: '桌面尺寸', type: 'text' }
                 ],
                 items: [
                   {
                     id: 'item_dt_ikea',
-                    name: 'IKEA 餐桌',
+                    name: 'IKEA 餐桌 (待選款式)',
                     price: 0,
                     status: 'considering',
                     url: 'https://www.ikea.com.tw/zh/products/dining-tables',
                     image: 'https://placehold.co/400x300/EDE6DD/5E4634?text=IKEA+%E9%A4%90%E6%A1%8C',
-                    pros: '有多款延伸餐桌可選、木質調溫馨好搭配',
-                    cons: '待現場挑選桌面材質與確認價格',
+                    pros: '北歐簡約風格易搭配、部分款式支援延伸桌面設計',
+                    cons: '待確認尺寸與價格',
                     customValues: {
                       'cf_dt_brand': 'IKEA',
-                      'cf_dt_size': '四人座餐桌尺寸待確認'
+                      'cf_dt_size': '待現場挑選'
                     }
                   }
                 ]
               },
               {
-                id: 'cat_dining_chairs',
-                name: '椅子（數量：4）',
-                note: '共需採購 4 張餐椅',
+                id: 'cat_dining_chair',
+                name: '椅子',
+                note: '共需採購 4 張餐椅，搭配餐桌選購',
                 fields: [
-                  { id: 'cf_dc_qty', label: '採購數量', type: 'number', unit: '張' },
+                  { id: 'cf_dc_qty', label: '數量', type: 'number', unit: '張' },
                   { id: 'cf_dc_brand', label: '品牌', type: 'text' }
                 ],
                 items: [
                   {
                     id: 'item_dc_ikea',
-                    name: 'IKEA 餐椅 (共4張)',
+                    name: 'IKEA 餐椅 (4張)',
                     price: 0,
                     status: 'considering',
                     url: 'https://www.ikea.com.tw/zh/products/dining-chairs',
                     image: 'https://placehold.co/400x300/F2EFE9/755942?text=IKEA+%E9%A4%90%E6%A4%85+x4',
-                    pros: '可與餐桌成套搭配、坐墊可拆洗或加購椅墊',
-                    cons: '待試坐確認單張售價 × 4',
+                    pros: '款式選擇多、可搭配座墊提升久坐舒適度',
+                    cons: '待現場試坐並確認單價與總價',
                     customValues: {
                       'cf_dc_qty': '4',
                       'cf_dc_brand': 'IKEA'
@@ -1137,24 +1239,24 @@
               {
                 id: 'cat_shower_curtain',
                 name: '伸縮桿＋浴簾',
-                note: '客衛浴乾濕分離使用，需先量測牆面寬度與高度',
+                note: '乾濕分離遮水使用，預計於 IKEA 採購',
                 fields: [
                   { id: 'cf_sc_brand', label: '品牌', type: 'text' },
-                  { id: 'cf_sc_size', label: '牆面寬度與簾長規格', type: 'text' }
+                  { id: 'cf_sc_width', label: '衛浴寬度尺寸', type: 'text' }
                 ],
                 items: [
                   {
                     id: 'item_sc_ikea',
-                    name: 'IKEA 浴簾伸縮桿＋防潑水浴簾',
+                    name: 'IKEA 伸縮桿＋浴簾',
                     price: 0,
                     status: 'considering',
                     url: 'https://www.ikea.com.tw/zh/products/bathroom-textiles/shower-curtains',
                     image: 'https://placehold.co/400x300/E1ECE6/2E443B?text=IKEA+%E4%BC%B8%E7%B8%AE%E6%A1%BF%EF%BC%8B%E6%B5%B4%E7%B0%BE',
-                    pros: '免鑽孔安裝快速、花色簡約耐看、價格親民',
-                    cons: '需先測量浴室兩牆間距選擇對應伸縮桿長度',
+                    pros: '免鑽孔安裝方便、浴簾花色多且價格親民',
+                    cons: '需先量測客衛浴牆面間距以挑選對應長度伸縮桿',
                     customValues: {
                       'cf_sc_brand': 'IKEA',
-                      'cf_sc_size': '待測量淋浴區寬度'
+                      'cf_sc_width': '待量測客衛浴寬度'
                     }
                   }
                 ]
@@ -1165,28 +1267,349 @@
       };
     }
 
-    // Application State
+    // Global Application State
     let appState = null;
     let currentUploadedImageDataUrl = '';
     let currentExtractMode = 'url';
     let toastTimeoutId = null;
 
-    // Initialize Application
+    // Initialize Application (Supports ?room=CODE for instant collab & #data=... for snapshots)
     function initApp() {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        try {
-          appState = JSON.parse(saved);
-        } catch (e) {
-          console.error('Failed to parse localStorage, loading sample data', e);
+      const loadedFromHash = tryLoadStateFromUrlHash();
+      if (!loadedFromHash) {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          try {
+            appState = JSON.parse(saved);
+          } catch (e) {
+            console.error('Failed to parse localStorage, loading sample data', e);
+            appState = getDefaultSampleData();
+          }
+        } else {
           appState = getDefaultSampleData();
         }
-      } else {
-        appState = getDefaultSampleData();
       }
       ensureValidState();
       renderRoomIconPicker();
       renderAll();
+
+      // Check URL parameter ?room=xxx or previously saved collab room code
+      const urlParams = new URLSearchParams(window.location.search);
+      const roomParam = (urlParams.get('room') || '').trim();
+      const savedRoom = (localStorage.getItem(COLLAB_ROOM_STORAGE) || '').trim();
+
+      if (roomParam) {
+        connectToCollabRoom(roomParam, false);
+        showToast(`已自動加入家庭協作房間「${roomParam}」！`);
+      } else if (savedRoom) {
+        connectToCollabRoom(savedRoom, false);
+      } else if (loadedFromHash) {
+        showToast('已自動載入分享連結中的最新採購清單！');
+      }
+    }
+
+    // ==================== REAL-TIME P2P COLLABORATION (GUN.JS) ====================
+
+    function simpleStringHash(str) {
+      let hash = 0;
+      for (let i = 0; i < str.length; i++) {
+        hash = ((hash << 5) - hash) + str.charCodeAt(i);
+        hash |= 0;
+      }
+      return String(hash);
+    }
+
+    function updateCollabHeaderUI() {
+      const dot = document.getElementById('collabStatusDot');
+      const text = document.getElementById('collabHeaderText');
+      const connectedCard = document.getElementById('collabConnectedCard');
+      const roomLabel = document.getElementById('collabCurrentRoomLabel');
+      const codeInput = document.getElementById('collabRoomCodeInput');
+
+      if (activeCollabRoomCode) {
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-300 animate-pulse';
+        if (text) text.textContent = `協作中：${activeCollabRoomCode}`;
+        if (connectedCard) connectedCard.classList.remove('hidden');
+        if (roomLabel) roomLabel.textContent = activeCollabRoomCode;
+        if (codeInput && !codeInput.value) codeInput.value = activeCollabRoomCode;
+      } else {
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-amber-300';
+        if (text) text.textContent = '多人即時協作';
+        if (connectedCard) connectedCard.classList.add('hidden');
+      }
+    }
+
+    function openCollabModal() {
+      updateCollabHeaderUI();
+      if (activeCollabRoomCode) {
+        document.getElementById('collabRoomCodeInput').value = activeCollabRoomCode;
+      }
+      openModal('collabModal');
+    }
+
+    function generateRandomRoomCode() {
+      const words = ['home', 'cozy', 'house', 'nest', 'living', 'warm'];
+      const w = words[Math.floor(Math.random() * words.length)];
+      const num = Math.floor(1000 + Math.random() * 9000);
+      document.getElementById('collabRoomCodeInput').value = `${w}-${num}`;
+    }
+
+    function connectCollabRoomFromForm(e) {
+      e.preventDefault();
+      const rawCode = document.getElementById('collabRoomCodeInput').value.trim();
+      if (!rawCode) return;
+      connectToCollabRoom(rawCode, true);
+      closeModal('collabModal');
+    }
+
+    function connectToCollabRoom(roomCode, notifyUser = true) {
+      if (typeof Gun === 'undefined') {
+        showToast('即時協作模組尚未載入，請檢查網路連線', 'error');
+        return;
+      }
+
+      const sanitizedCode = roomCode.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+      if (!sanitizedCode) {
+        showToast('房間碼請使用英文字母、數字或橫線 (-)', 'error');
+        return;
+      }
+
+      activeCollabRoomCode = sanitizedCode;
+      localStorage.setItem(COLLAB_ROOM_STORAGE, sanitizedCode);
+      updateCollabHeaderUI();
+
+      if (!gunInstance) {
+        gunInstance = Gun({ peers: GUN_RELAYS });
+      }
+
+      // Detach previous listener if switching rooms
+      if (gunRoomNode && typeof gunRoomNode.off === 'function') {
+        gunRoomNode.off();
+      }
+
+      gunRoomNode = gunInstance.get('newhome_furniture_collab_v1').get(sanitizedCode);
+
+      let receivedInitialRemote = false;
+
+      // Subscribe to real-time updates from family members
+      gunRoomNode.on((data) => {
+        if (!data || !data.payload) return;
+        const incomingHash = simpleStringHash(data.payload);
+        if (incomingHash === lastSyncedPayloadHash) return;
+
+        try {
+          const parsedState = JSON.parse(data.payload);
+          if (parsedState && Array.isArray(parsedState.rooms) && parsedState.rooms.length > 0) {
+            receivedInitialRemote = true;
+            lastSyncedPayloadHash = incomingHash;
+            isApplyingRemoteUpdate = true;
+
+            // Keep user's currently viewed room tab if it still exists
+            const currentActiveRoomId = appState.activeRoomId;
+            const currentCatMap = { ...(appState.activeCategoryIdByRoom || {}) };
+
+            appState = parsedState;
+            if (appState.rooms.find(r => r.id === currentActiveRoomId)) {
+              appState.activeRoomId = currentActiveRoomId;
+            }
+            appState.activeCategoryIdByRoom = {
+              ...(appState.activeCategoryIdByRoom || {}),
+              ...currentCatMap
+            };
+
+            ensureValidState();
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+            renderAll();
+            isApplyingRemoteUpdate = false;
+
+            const timeStr = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const syncLabel = document.getElementById('collabLastSyncText');
+            if (syncLabel) syncLabel.textContent = `最後接收家人同步時間：${timeStr}`;
+            showToast(`已即時同步家人更新 (${timeStr})`);
+          }
+        } catch (err) {
+          isApplyingRemoteUpdate = false;
+          console.error('Error parsing remote collab payload:', err);
+        }
+      });
+
+      // If room is brand new (no remote data arrives within 1.5s), push current local state as initial room state
+      setTimeout(() => {
+        if (!receivedInitialRemote && activeCollabRoomCode === sanitizedCode) {
+          pushStateToCollabRoom();
+        }
+      }, 1500);
+
+      if (notifyUser) {
+        showToast(`已連線至家庭協作房間「${sanitizedCode}」`);
+      }
+    }
+
+    function pushStateToCollabRoom() {
+      if (!activeCollabRoomCode || !gunRoomNode || isApplyingRemoteUpdate) return;
+      try {
+        // Strip oversized base64 images (>60KB) when syncing over P2P relay to ensure fast & reliable delivery
+        const syncClone = JSON.parse(JSON.stringify(appState));
+        syncClone.rooms.forEach(r => {
+          r.categories.forEach(c => {
+            c.items.forEach(item => {
+              if (item.image && item.image.startsWith('data:image') && item.image.length > 60000) {
+                item.image = '';
+              }
+            });
+          });
+        });
+
+        const serialized = JSON.stringify(syncClone);
+        lastSyncedPayloadHash = simpleStringHash(serialized);
+        gunRoomNode.put({
+          payload: serialized,
+          updatedAt: Date.now()
+        });
+
+        const timeStr = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const syncLabel = document.getElementById('collabLastSyncText');
+        if (syncLabel) syncLabel.textContent = `已推送最新修改至協作空間 (${timeStr})`;
+      } catch (err) {
+        console.error('Failed to push state to collab room:', err);
+      }
+    }
+
+    function forcePushLocalToCollab() {
+      if (!activeCollabRoomCode) return;
+      lastSyncedPayloadHash = '';
+      pushStateToCollabRoom();
+      showToast('已將您目前的清單強制同步給所有房間成員！');
+    }
+
+    function disconnectCollabRoom() {
+      if (gunRoomNode && typeof gunRoomNode.off === 'function') {
+        gunRoomNode.off();
+      }
+      activeCollabRoomCode = '';
+      gunRoomNode = null;
+      lastSyncedPayloadHash = '';
+      localStorage.removeItem(COLLAB_ROOM_STORAGE);
+      updateCollabHeaderUI();
+      showToast('已中斷即時協作連線（資料仍保留於本機）');
+    }
+
+    function copyCollabInviteUrl() {
+      if (!activeCollabRoomCode) return;
+      const baseUrl = window.location.href.split('?')[0].split('#')[0];
+      const inviteUrl = `${baseUrl}?room=${encodeURIComponent(activeCollabRoomCode)}`;
+      const tempInput = document.createElement('textarea');
+      tempInput.value = inviteUrl;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempInput);
+      showToast('已複製短邀請網址！家人點開即可自動加入協作');
+    }
+
+    // Parse compressed JSON state from URL hash (#data=...)
+    function tryLoadStateFromUrlHash() {
+      try {
+        const hash = window.location.hash || '';
+        if (!hash.includes('data=')) return false;
+        const match = hash.match(/data=([^&]+)/);
+        if (!match || !match[1]) return false;
+
+        if (typeof LZString === 'undefined') return false;
+        const decompressed = LZString.decompressFromEncodedURIComponent(match[1]);
+        if (!decompressed) return false;
+
+        const parsed = JSON.parse(decompressed);
+        if (parsed && Array.isArray(parsed.rooms) && parsed.rooms.length > 0) {
+          appState = parsed;
+          saveState();
+          // Clean hash from URL bar so subsequent edits don't get overwritten on refresh
+          if (window.history && window.history.replaceState) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }
+          return true;
+        }
+      } catch (err) {
+        console.error('Failed to decode shared URL data:', err);
+      }
+      return false;
+    }
+
+    // Compress current appState into shareable URL (or short ?room= invite link if collaborating)
+    function generateAndCopyShareUrl() {
+      if (activeCollabRoomCode) {
+        copyCollabInviteUrl();
+        return;
+      }
+      if (typeof LZString === 'undefined') {
+        showToast('壓縮元件尚未載入完成，請稍後再試', 'error');
+        return;
+      }
+
+      // Clone state and check if there are large base64 local images
+      let hasLocalBase64Image = false;
+      const clonedState = JSON.parse(JSON.stringify(appState));
+      clonedState.rooms.forEach(room => {
+        room.categories.forEach(cat => {
+          cat.items.forEach(item => {
+            if (item.image && item.image.startsWith('data:image')) {
+              hasLocalBase64Image = true;
+            }
+          });
+        });
+      });
+
+      let compressed = LZString.compressToEncodedURIComponent(JSON.stringify(clonedState));
+      const baseUrl = window.location.href.split('#')[0];
+      let shareUrl = `${baseUrl}#data=${compressed}`;
+      let strippedImagesForLength = false;
+
+      // If URL exceeds safe browser/LINE sharing limit (~12,000 chars) due to local base64 photos, strip base64 data
+      if (shareUrl.length > 12000 && hasLocalBase64Image) {
+        clonedState.rooms.forEach(room => {
+          room.categories.forEach(cat => {
+            cat.items.forEach(item => {
+              if (item.image && item.image.startsWith('data:image')) {
+                item.image = '';
+              }
+            });
+          });
+        });
+        compressed = LZString.compressToEncodedURIComponent(JSON.stringify(clonedState));
+        shareUrl = `${baseUrl}#data=${compressed}`;
+        strippedImagesForLength = true;
+      }
+
+      const textarea = document.getElementById('shareUrlTextarea');
+      const warningBox = document.getElementById('shareUrlWarningBox');
+      const warningText = document.getElementById('shareUrlWarningText');
+
+      textarea.value = shareUrl;
+      if (strippedImagesForLength) {
+        warningText.textContent = '偵測到清單內含多張從手機／電腦直接上傳的照片，為避免網址過長導致 LINE 無法傳送，分享連結已自動略過本地照片（改用商品圖片網址則可完整保留）。';
+        warningBox.classList.remove('hidden');
+      } else if (shareUrl.length > 15000) {
+        warningText.textContent = `目前分享網址長度為 ${shareUrl.length.toLocaleString()} 字元，部分通訊軟體可能會截斷過長網址，若對方無法開啟，建議改用「匯出備份」傳送 JSON 檔。`;
+        warningBox.classList.remove('hidden');
+      } else {
+        warningBox.classList.add('hidden');
+      }
+
+      openModal('shareUrlModal');
+      copyShareUrlFromTextarea();
+    }
+
+    function copyShareUrlFromTextarea() {
+      const textarea = document.getElementById('shareUrlTextarea');
+      if (!textarea) return;
+      textarea.focus();
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        showToast('已複製最新分享網址！可直接貼到 LINE 傳給家人');
+      } catch (err) {
+        showToast('請手動全選複製視窗內的網址', 'error');
+      }
     }
 
     function ensureValidState() {
@@ -1209,6 +1632,9 @@
     function saveState() {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+        if (activeCollabRoomCode && !isApplyingRemoteUpdate) {
+          pushStateToCollabRoom();
+        }
       } catch (e) {
         showToast('儲存空間已滿，建議減少高解析度圖片或先匯出備份！', 'error');
       }
