@@ -91,14 +91,13 @@
 
       <!-- Data Management Actions -->
       <div class="flex items-center gap-2 flex-wrap">
-        <button onclick="openCollabModal()" id="collabHeaderBtn" class="px-3.5 py-2 rounded-xl bg-sage-500 hover:bg-sage-600 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-xs" title="輸入家庭房間碼，與家人即時同步編輯同一份清單">
-          <span id="collabStatusDot" class="w-2 h-2 rounded-full bg-amber-300"></span>
-          <i class="fa-solid fa-people-roof"></i>
-          <span id="collabHeaderText">多人即時協作</span>
-        </button>
-        <button onclick="generateAndCopyShareUrl()" class="px-3 py-2 rounded-xl bg-wood-500 hover:bg-wood-600 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-xs" title="複製保證含最新資料的分享網址傳給家人">
+        <button onclick="generateAndCopyShareUrl()" class="px-3.5 py-2 rounded-xl bg-wood-500 hover:bg-wood-600 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-xs" title="複製保證含最新資料的分享網址傳給家人">
           <i class="fa-solid fa-share-nodes"></i>
           <span>🔗 複製分享網址</span>
+        </button>
+        <button onclick="exportUpdatedHtmlFile()" class="px-3 py-2 rounded-xl bg-sage-500 hover:bg-sage-600 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-xs" title="下載已內建最新修改資料的 index.html，上傳 GitHub 即可更新預設畫面">
+          <i class="fa-solid fa-file-code"></i>
+          <span>匯出最新網頁檔</span>
         </button>
         <button onclick="openAiSettingsModal()" id="aiKeyHeaderBtn" class="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 border border-amber-200/80" title="設定 Gemini AI 智慧解析金鑰">
           <i class="fa-solid fa-wand-magic-sparkles text-amber-600"></i>
@@ -1279,7 +1278,7 @@
     let currentExtractMode = 'url';
     let toastTimeoutId = null;
 
-    // Initialize Application (Supports ?room=CODE for instant collab & #data=... for snapshots)
+    // Initialize Application (Supports #data=... for instant state sharing & URL live sync)
     function initApp() {
       const loadedFromHash = tryLoadStateFromUrlHash();
       if (!loadedFromHash) {
@@ -1299,244 +1298,75 @@
       renderRoomIconPicker();
       renderAll();
 
-      // Check URL parameter ?room=xxx or previously saved collab room code
-      const urlParams = new URLSearchParams(window.location.search);
-      const roomParam = (urlParams.get('room') || '').trim();
-      const savedRoom = (localStorage.getItem(COLLAB_ROOM_STORAGE) || '').trim();
-
-      if (roomParam) {
-        connectToCollabRoom(roomParam, false);
-        showToast(`已自動加入家庭協作房間「${roomParam}」！`);
-      } else if (savedRoom) {
-        connectToCollabRoom(savedRoom, false);
-      } else if (loadedFromHash) {
-        showToast('已自動載入分享連結中的最新採購清單！');
+      if (loadedFromHash) {
+        showToast('已成功載入分享連結中的最新採購清單！');
       }
     }
 
-    // ==================== REAL-TIME P2P COLLABORATION (GUN.JS) ====================
-
-    function simpleStringHash(str) {
-      let hash = 0;
-      for (let i = 0; i < str.length; i++) {
-        hash = ((hash << 5) - hash) + str.charCodeAt(i);
-        hash |= 0;
+    // Listen for browser back/forward or manual hash paste in the same tab
+    window.addEventListener('hashchange', () => {
+      if (tryLoadStateFromUrlHash()) {
+        ensureValidState();
+        renderAll();
+        showToast('已從網址同步最新清單內容！');
       }
-      return String(hash);
-    }
+    });
 
-    function updateCollabHeaderUI() {
-      const dot = document.getElementById('collabStatusDot');
-      const text = document.getElementById('collabHeaderText');
-      const connectedCard = document.getElementById('collabConnectedCard');
-      const roomLabel = document.getElementById('collabCurrentRoomLabel');
-      const codeInput = document.getElementById('collabRoomCodeInput');
-      const peerStatusEl = document.getElementById('collabPeerConnStatus');
-      const pulseDot = document.getElementById('collabPeerPulseDot');
+    // ==================== URL HASH SYNC & SELF-CONTAINED HTML EXPORT ====================
 
-      if (activeCollabRoomCode) {
-        if (dot) {
-          dot.className = activeConnectedPeersCount > 0
-            ? 'w-2 h-2 rounded-full bg-emerald-300 animate-pulse'
-            : 'w-2 h-2 rounded-full bg-amber-300 animate-pulse';
-        }
-        if (text) text.textContent = `協作：${activeCollabRoomCode}`;
-        if (connectedCard) connectedCard.classList.remove('hidden');
-        if (roomLabel) roomLabel.textContent = activeCollabRoomCode;
-        if (codeInput && !codeInput.value) codeInput.value = activeCollabRoomCode;
-        if (peerStatusEl) {
-          if (activeConnectedPeersCount > 0) {
-            peerStatusEl.innerHTML = `<i class="fa-solid fa-wifi text-emerald-600 mr-1"></i>雲端節點已連線（${activeConnectedPeersCount} 個節點在線，支援即時雙向同步）`;
-            if (pulseDot) pulseDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse';
-          } else {
-            peerStatusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i>免費公共節點目前無回應，請使用下方「複製保證同步網址」傳送最新修改`;
-            if (pulseDot) pulseDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500';
-          }
-        }
-      } else {
-        if (dot) dot.className = 'w-2 h-2 rounded-full bg-amber-300';
-        if (text) text.textContent = '多人即時協作';
-        if (connectedCard) connectedCard.classList.add('hidden');
-      }
-    }
+    function buildCompressedShareUrl() {
+      if (typeof LZString === 'undefined') return window.location.href;
 
-    function openCollabModal() {
-      updateCollabHeaderUI();
-      if (activeCollabRoomCode) {
-        document.getElementById('collabRoomCodeInput').value = activeCollabRoomCode;
-      }
-      openModal('collabModal');
-    }
+      const clonedState = JSON.parse(JSON.stringify(appState));
+      let hasLocalBase64Image = false;
 
-    function generateRandomRoomCode() {
-      const words = ['home', 'cozy', 'house', 'nest', 'living', 'warm'];
-      const w = words[Math.floor(Math.random() * words.length)];
-      const num = Math.floor(1000 + Math.random() * 9000);
-      document.getElementById('collabRoomCodeInput').value = `${w}-${num}`;
-    }
-
-    function connectCollabRoomFromForm(e) {
-      e.preventDefault();
-      const rawCode = document.getElementById('collabRoomCodeInput').value.trim();
-      if (!rawCode) return;
-      connectToCollabRoom(rawCode, true);
-      closeModal('collabModal');
-    }
-
-    function connectToCollabRoom(roomCode, notifyUser = true) {
-      if (typeof Gun === 'undefined') {
-        showToast('即時協作模組尚未載入，請檢查網路連線', 'error');
-        return;
-      }
-
-      const sanitizedCode = roomCode.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
-      if (!sanitizedCode) {
-        showToast('房間碼請使用英文字母、數字或橫線 (-)', 'error');
-        return;
-      }
-
-      activeCollabRoomCode = sanitizedCode;
-      localStorage.setItem(COLLAB_ROOM_STORAGE, sanitizedCode);
-      updateCollabHeaderUI();
-
-      if (!gunInstance) {
-        gunInstance = Gun({ peers: GUN_RELAYS });
-        gunInstance.on('hi', () => {
-          activeConnectedPeersCount++;
-          updateCollabHeaderUI();
-        });
-        gunInstance.on('bye', () => {
-          activeConnectedPeersCount = Math.max(0, activeConnectedPeersCount - 1);
-          updateCollabHeaderUI();
-        });
-      }
-
-      // Detach previous listener if switching rooms
-      if (gunRoomNode && typeof gunRoomNode.off === 'function') {
-        gunRoomNode.off();
-      }
-
-      gunRoomNode = gunInstance.get('newhome_furniture_collab_v1').get(sanitizedCode);
-
-      let receivedInitialRemote = false;
-
-      // Subscribe to real-time updates from family members
-      gunRoomNode.on((data) => {
-        if (!data || !data.payload) return;
-        const incomingHash = simpleStringHash(data.payload);
-        if (incomingHash === lastSyncedPayloadHash) return;
-
-        try {
-          const parsedState = JSON.parse(data.payload);
-          if (parsedState && Array.isArray(parsedState.rooms) && parsedState.rooms.length > 0) {
-            receivedInitialRemote = true;
-            lastSyncedPayloadHash = incomingHash;
-            isApplyingRemoteUpdate = true;
-
-            // Keep user's currently viewed room tab if it still exists
-            const currentActiveRoomId = appState.activeRoomId;
-            const currentCatMap = { ...(appState.activeCategoryIdByRoom || {}) };
-
-            appState = parsedState;
-            if (appState.rooms.find(r => r.id === currentActiveRoomId)) {
-              appState.activeRoomId = currentActiveRoomId;
+      clonedState.rooms.forEach(room => {
+        room.categories.forEach(cat => {
+          cat.items.forEach(item => {
+            if (item.image && item.image.startsWith('data:image')) {
+              hasLocalBase64Image = true;
             }
-            appState.activeCategoryIdByRoom = {
-              ...(appState.activeCategoryIdByRoom || {}),
-              ...currentCatMap
-            };
-
-            ensureValidState();
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-            renderAll();
-            isApplyingRemoteUpdate = false;
-
-            const timeStr = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-            const syncLabel = document.getElementById('collabLastSyncText');
-            if (syncLabel) syncLabel.textContent = `最後接收家人同步時間：${timeStr}`;
-            showToast(`已即時同步家人更新 (${timeStr})`);
-          }
-        } catch (err) {
-          isApplyingRemoteUpdate = false;
-          console.error('Error parsing remote collab payload:', err);
-        }
+          });
+        });
       });
 
-      // If room is brand new (no remote data arrives within 1.5s), push current local state as initial room state
-      setTimeout(() => {
-        if (!receivedInitialRemote && activeCollabRoomCode === sanitizedCode) {
-          pushStateToCollabRoom();
-        }
-      }, 1500);
+      let compressed = LZString.compressToEncodedURIComponent(JSON.stringify(clonedState));
+      const baseUrl = window.location.href.split('?')[0].split('#')[0];
+      let shareUrl = `${baseUrl}#data=${compressed}`;
 
-      if (notifyUser) {
-        showToast(`已設定家庭協作房間「${sanitizedCode}」`);
-      }
-    }
-
-    function pushStateToCollabRoom() {
-      if (!activeCollabRoomCode || !gunRoomNode || isApplyingRemoteUpdate) return;
-      try {
-        // Strip oversized base64 images (>60KB) when syncing over P2P relay to ensure fast & reliable delivery
-        const syncClone = JSON.parse(JSON.stringify(appState));
-        syncClone.rooms.forEach(r => {
-          r.categories.forEach(c => {
-            c.items.forEach(item => {
-              if (item.image && item.image.startsWith('data:image') && item.image.length > 60000) {
+      // Strip oversized local base64 images if URL exceeds safe sharing length (~12,000 chars)
+      if (shareUrl.length > 12000 && hasLocalBase64Image) {
+        clonedState.rooms.forEach(room => {
+          room.categories.forEach(cat => {
+            cat.items.forEach(item => {
+              if (item.image && item.image.startsWith('data:image')) {
                 item.image = '';
               }
             });
           });
         });
+        compressed = LZString.compressToEncodedURIComponent(JSON.stringify(clonedState));
+        shareUrl = `${baseUrl}#data=${compressed}`;
+      }
 
-        const serialized = JSON.stringify(syncClone);
-        lastSyncedPayloadHash = simpleStringHash(serialized);
-        gunRoomNode.put({
-          payload: serialized,
-          updatedAt: Date.now()
-        });
+      return shareUrl;
+    }
 
-        const timeStr = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        const syncLabel = document.getElementById('collabLastSyncText');
-        if (syncLabel) syncLabel.textContent = `已推送最新修改至協作空間 (${timeStr})`;
-      } catch (err) {
-        console.error('Failed to push state to collab room:', err);
+    // Keep browser URL bar automatically updated with latest state so copying browser URL always works
+    function syncStateToBrowserUrlBar() {
+      try {
+        if (typeof LZString === 'undefined' || !window.history || !window.history.replaceState) return;
+        const shareUrl = buildCompressedShareUrl();
+        const hashPart = shareUrl.includes('#') ? '#' + shareUrl.split('#')[1] : '';
+        if (hashPart && hashPart.length <= 16000) {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search + hashPart);
+        }
+      } catch (e) {
+        // Ignore history API restrictions in sandboxed iframes
       }
     }
 
-    function forcePushLocalToCollab() {
-      if (!activeCollabRoomCode) return;
-      lastSyncedPayloadHash = '';
-      pushStateToCollabRoom();
-      showToast('已將您目前的清單強制同步給所有房間成員！');
-    }
-
-    function disconnectCollabRoom() {
-      if (gunRoomNode && typeof gunRoomNode.off === 'function') {
-        gunRoomNode.off();
-      }
-      activeCollabRoomCode = '';
-      gunRoomNode = null;
-      lastSyncedPayloadHash = '';
-      localStorage.removeItem(COLLAB_ROOM_STORAGE);
-      updateCollabHeaderUI();
-      showToast('已中斷即時協作連線（資料仍保留於本機）');
-    }
-
-    function copyCollabInviteUrl() {
-      if (!activeCollabRoomCode) return;
-      const baseUrl = window.location.href.split('?')[0].split('#')[0];
-      const inviteUrl = `${baseUrl}?room=${encodeURIComponent(activeCollabRoomCode)}`;
-      const tempInput = document.createElement('textarea');
-      tempInput.value = inviteUrl;
-      document.body.appendChild(tempInput);
-      tempInput.select();
-      document.execCommand('copy');
-      document.body.removeChild(tempInput);
-      showToast('已複製短邀請網址！家人點開即可自動加入協作');
-    }
-
-    // Parse compressed JSON state from URL hash (#data=...)
+    // Parse compressed JSON state from URL hash (#data=...) WITHOUT deleting it
     function tryLoadStateFromUrlHash() {
       try {
         const hash = window.location.hash || '';
@@ -1551,11 +1381,7 @@
         const parsed = JSON.parse(decompressed);
         if (parsed && Array.isArray(parsed.rooms) && parsed.rooms.length > 0) {
           appState = parsed;
-          saveState();
-          // Clean hash from URL bar so subsequent edits don't get overwritten on refresh
-          if (window.history && window.history.replaceState) {
-            window.history.replaceState(null, '', window.location.pathname + window.location.search);
-          }
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
           return true;
         }
       } catch (err) {
@@ -1564,58 +1390,21 @@
       return false;
     }
 
-    // Compress current appState into shareable URL (always embeds latest data + ?room= if active)
+    // Compress current appState into shareable URL
     function generateAndCopyShareUrl() {
       if (typeof LZString === 'undefined') {
         showToast('壓縮元件尚未載入完成，請稍後再試', 'error');
         return;
       }
 
-      // Clone state and check if there are large base64 local images
-      let hasLocalBase64Image = false;
-      const clonedState = JSON.parse(JSON.stringify(appState));
-      clonedState.rooms.forEach(room => {
-        room.categories.forEach(cat => {
-          cat.items.forEach(item => {
-            if (item.image && item.image.startsWith('data:image')) {
-              hasLocalBase64Image = true;
-            }
-          });
-        });
-      });
-
-      let compressed = LZString.compressToEncodedURIComponent(JSON.stringify(clonedState));
-      const baseUrl = window.location.href.split('?')[0].split('#')[0];
-      const roomQuery = activeCollabRoomCode ? `?room=${encodeURIComponent(activeCollabRoomCode)}` : '';
-      let shareUrl = `${baseUrl}${roomQuery}#data=${compressed}`;
-      let strippedImagesForLength = false;
-
-      // If URL exceeds safe browser/LINE sharing limit (~12,000 chars) due to local base64 photos, strip base64 data
-      if (shareUrl.length > 12000 && hasLocalBase64Image) {
-        clonedState.rooms.forEach(room => {
-          room.categories.forEach(cat => {
-            cat.items.forEach(item => {
-              if (item.image && item.image.startsWith('data:image')) {
-                item.image = '';
-              }
-            });
-          });
-        });
-        compressed = LZString.compressToEncodedURIComponent(JSON.stringify(clonedState));
-        shareUrl = `${baseUrl}${roomQuery}#data=${compressed}`;
-        strippedImagesForLength = true;
-      }
-
+      const shareUrl = buildCompressedShareUrl();
       const textarea = document.getElementById('shareUrlTextarea');
       const warningBox = document.getElementById('shareUrlWarningBox');
       const warningText = document.getElementById('shareUrlWarningText');
 
       textarea.value = shareUrl;
-      if (strippedImagesForLength) {
-        warningText.textContent = '偵測到清單內含多張從手機／電腦直接上傳的照片，為避免網址過長導致 LINE 無法傳送，分享連結已自動略過本地照片（改用商品圖片網址則可完整保留）。';
-        warningBox.classList.remove('hidden');
-      } else if (shareUrl.length > 15000) {
-        warningText.textContent = `目前分享網址長度為 ${shareUrl.length.toLocaleString()} 字元，部分通訊軟體可能會截斷過長網址，若對方無法開啟，建議改用「匯出備份」傳送 JSON 檔。`;
+      if (shareUrl.length > 15000) {
+        warningText.textContent = `目前分享網址長度為 ${shareUrl.length.toLocaleString()} 字元，部分通訊軟體可能會截斷過長網址，若對方無法開啟，建議使用「匯出最新網頁檔」上傳 GitHub 或「匯出備份」傳送 JSON 檔。`;
         warningBox.classList.remove('hidden');
       } else {
         warningBox.classList.add('hidden');
@@ -1623,6 +1412,39 @@
 
       openModal('shareUrlModal');
       copyShareUrlFromTextarea();
+    }
+
+    // Export a brand new index.html with current appState baked in as the default data
+    function exportUpdatedHtmlFile() {
+      try {
+        const currentDocHtml = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        const serializedState = JSON.stringify(appState, null, 2)
+          .replace(/<\/script>/gi, '<\\/script>');
+
+        const markerRegex = /function getDefaultSampleData\(\)\s*\{[\s\S]*?\n    \}\n\n    \/\/ Global Application State/;
+        if (!markerRegex.test(currentDocHtml)) {
+          showToast('產生網頁檔時發生格式不符，請改用「匯出備份」', 'error');
+          return;
+        }
+
+        const replacementBlock = `function getDefaultSampleData() {\n      return ${serializedState};\n    }\n\n    // Global Application State`;
+        const updatedHtml = currentDocHtml.replace(markerRegex, replacementBlock);
+
+        const blob = new Blob([updatedHtml], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'index.html';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        showToast('已下載內建最新資料的 index.html！上傳覆蓋 GitHub 即可更新預設首頁');
+      } catch (err) {
+        console.error('Export HTML failed:', err);
+        showToast('匯出網頁檔失敗，請改用「匯出備份」', 'error');
+      }
     }
 
     function copyShareUrlFromTextarea() {
@@ -1658,9 +1480,7 @@
     function saveState() {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-        if (activeCollabRoomCode && !isApplyingRemoteUpdate) {
-          pushStateToCollabRoom();
-        }
+        syncStateToBrowserUrlBar();
       } catch (e) {
         showToast('儲存空間已滿，建議減少高解析度圖片或先匯出備份！', 'error');
       }
